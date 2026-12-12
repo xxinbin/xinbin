@@ -1,0 +1,147 @@
+C51 COMPILER V9.57.0.0   SEEKFREE_WIRELESS_CH573                                           12/09/2026 10:01:58 PAGE 1   
+
+
+C51 COMPILER V9.57.0.0, COMPILATION OF MODULE SEEKFREE_WIRELESS_CH573
+OBJECT MODULE PLACED IN .\Out_File\SEEKFREE_WIRELESS_CH573.obj
+COMPILER INVOKED BY: d:\Keil_v5\C51\BIN\C51.EXE ..\..\Libraries\seekfree_peripheral\SEEKFREE_WIRELESS_CH573.c LARGE OMF2
+                    - OPTIMIZE(0,SPEED) BROWSE INCDIR(..\..\Libraries\libraries;..\..\Libraries\seekfree_libraries;..\..\Libraries\seekfree_p
+                    -eripheral;..\USER\inc;..\USER\src;..\CODE;..\..\Libraries\seekfree_components) DEBUG PRINT(.\Out_File\SEEKFREE_WIRELESS_
+                    -CH573.lst) TABS(2) OBJECT(.\Out_File\SEEKFREE_WIRELESS_CH573.obj)
+
+line level    source
+
+   1          /*********************************************************************************************************
+             -************
+   2           * COPYRIGHT NOTICE
+   3           * Copyright (c) 2018,Öð·É¿Æ¼¼
+   4           * All rights reserved.
+   5           * ¼¼ÊõÌÖÂÛQQÈº£ºÒ»Èº£º179029047(ÒÑÂú)  ¶þÈº£º244861897
+   6           *
+   7           * ÒÔÏÂËùÓÐÄÚÈÝ°æÈ¨¾ùÊôÖð·É¿Æ¼¼ËùÓÐ£¬Î´¾­ÔÊÐí²»µÃÓÃÓÚÉÌÒµÓÃÍ¾£¬
+   8           * »¶Ó­¸÷Î»Ê¹ÓÃ²¢´«²¥±¾³ÌÐò£¬ÐÞ¸ÄÄÚÈÝÊ±±ØÐë±£ÁôÖð·É¿Æ¼¼µÄ°æÈ¨ÉùÃ÷¡£
+   9           *
+  10           * @file          ÎÞÏßCH573
+  11           * @company       ³É¶¼Öð·É¿Æ¼¼ÓÐÏÞ¹«Ë¾
+  12           * @author        Öð·É¿Æ¼¼(QQ3184284598)
+  13           * @version       ²é¿´docÄÚversionÎÄ¼þ °æ±¾ËµÃ÷
+  14           * @Software    MDK FOR C51 V9.60
+  15           * @Target core   STC8H8K64S4
+  16           * @Taobao      https://seekfree.taobao.com/
+  17           * @date          2019-03-27
+  18           * @note    
+  19                    ½ÓÏß¶¨Òå£º
+  20                    ------------------------------------ 
+  21                    ÎÞÏß×ª´®¿Ú      µ¥Æ¬»ú                        
+  22                    RX              ²é¿´SEEKFREE_WIRELESS_CH573.hÎÄ¼þÖÐµÄWIRELESS_CH573_UART_TX_PINºê¶¨Òå
+  23                    TX              ²é¿´SEEKFREE_WIRELESS_CH573.hÎÄ¼þÖÐµÄWIRELESS_CH573_UART_RX_PINºê¶¨Òå
+  24                    RTS             ²é¿´SEEKFREE_WIRELESS_CH573.hÎÄ¼þÖÐµÄWIRELESS_CH573_RTS_PINºê¶¨Òå
+  25                    ------------------------------------ 
+  26          **********************************************************************************************************
+             -**********/
+  27          
+  28          #include "SEEKFREE_WIRELESS_CH573.h"
+  29          #include "zf_uart.h"
+  30          
+  31          
+  32          //--------------------------------------------------------------------------------------------------------
+             ------------
+  33          //  @brief      573×ª´®¿ÚÄ£¿é»Øµ÷º¯Êý
+  34          //  @param      NULL
+  35          //  @return     void          
+  36          //  @since      v1.0
+  37          //  Sample usage: 
+  38          //  @note       
+  39          //--------------------------------------------------------------------------------------------------------
+             ------------
+  40          void wireless_ch573_callback(void)
+  41          {
+  42   1          uint8 wireless_573_rx_buffer = WIRELESS_CH573_DATA_BUF;
+  43   1          //½Óµ½Ò»¸ö×Ö½Úºóµ¥Æ¬»ú½«»á½øÈë´®¿ÚÖÐ¶Ï£¬Í¨¹ýÔÚ´Ë´¦¶ÁÈ¡wireless_573_rx_buffer¿ÉÒÔÈ¡×ßÊý¾Ý
+  44   1      }
+  45          
+  46          
+  47          
+  48          
+C51 COMPILER V9.57.0.0   SEEKFREE_WIRELESS_CH573                                           12/09/2026 10:01:58 PAGE 2   
+
+  49          //--------------------------------------------------------------------------------------------------------
+             ------------
+  50          //  @brief      573×ª´®¿ÚÄ£¿é³õÊ¼»¯
+  51          //  @param      NULL
+  52          //  @return     void          
+  53          //  @since      v1.0
+  54          //  Sample usage: 
+  55          //  @note       
+  56          //--------------------------------------------------------------------------------------------------------
+             ------------
+  57          void wireless_ch573_init(void)
+  58          {
+  59   1          wireless_type = WIRELESS_CH573;
+  60   1          //±¾º¯ÊýÊ¹ÓÃµÄ²¨ÌØÂÊÎª115200£¬Îª573×ª´®¿ÚÄ£¿éµÄÄ¬ÈÏ²¨ÌØÂÊ£¬ÈçÐèÆäËû²¨ÌØÂÊÇë×ÔÐÐÅäÖÃÄ£¿é²¢ÐÞ¸Ä´®¿ÚµÄ²¨Ì
+             -ØÂÊ
+  61   1      
+  62   1          uart_init(WIRELESS_CH573_UART, WIRELESS_CH573_UART_RX_PIN, WIRELESS_CH573_UART_TX_PIN, WIRELESS_CH573_UA
+             -RT_BAUD, WIRELESS_CH573_TIMER_N); //³õÊ¼»¯´®¿Ú    
+  63   1          
+  64   1      }
+  65          
+  66          //--------------------------------------------------------------------------------------------------------
+             ------------
+  67          //  @brief      573×ª´®¿ÚÄ£¿é ·¢ËÍº¯Êý
+  68          //  @param      buff        ÐèÒª·¢ËÍµÄÊý¾ÝµØÖ·
+  69          //  @param      len         ·¢ËÍ³¤¶È
+  70          //  @return     uint32      Ê£ÓàÎ´·¢ËÍµÄ×Ö½ÚÊý   
+  71          //  @since      v1.0
+  72          //  Sample usage: 
+  73          //  @note       
+  74          //--------------------------------------------------------------------------------------------------------
+             ------------
+  75          uint32 wireless_ch573_send_buff(uint8 *buff, uint16 len)
+  76          {
+  77   1          while(len>30)
+  78   1          {
+  79   2              if(RTS_PIN == 1)  
+  80   2              {
+  81   3                  return len;//Ä£¿éÃ¦,Èç¹ûÔÊÐíµ±Ç°³ÌÐòÊ¹ÓÃwhileµÈ´ý Ôò¿ÉÒÔÊ¹ÓÃºóÃæ×¢ÊÍµÄwhileµÈ´ýÓï¾äÌæ»»±¾ifÓï¾
+             -ä
+  82   3              }
+  83   2              //while(RTS_PIN);  //Èç¹ûRTSÎªµÍµçÆ½£¬Ôò¼ÌÐø·¢ËÍÊý¾Ý
+  84   2              uart_putbuff(WIRELESS_CH573_UART,buff,30);
+  85   2      
+  86   2              buff += 30; //µØÖ·Æ«ÒÆ
+  87   2              len -= 30;//ÊýÁ¿
+  88   2          }
+  89   1          
+  90   1          if(RTS_PIN == 1)  
+  91   1          {
+  92   2              return len;//Ä£¿éÃ¦,Èç¹ûÔÊÐíµ±Ç°³ÌÐòÊ¹ÓÃwhileµÈ´ý Ôò¿ÉÒÔÊ¹ÓÃºóÃæ×¢ÊÍµÄwhileµÈ´ýÓï¾äÌæ»»±¾ifÓï¾ä
+  93   2          }
+  94   1          //while(RTS_PIN);  //Èç¹ûRTSÎªµÍµçÆ½£¬Ôò¼ÌÐø·¢ËÍÊý¾Ý
+  95   1          uart_putbuff(WIRELESS_CH573_UART,buff,len);//·¢ËÍ×îºóµÄÊý¾Ý
+  96   1          
+  97   1          return 0;
+  98   1      }
+  99          
+ 100          
+ 101          
+ 102          
+
+C51 COMPILER V9.57.0.0   SEEKFREE_WIRELESS_CH573                                           12/09/2026 10:01:58 PAGE 3   
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =    199    ----
+   CONSTANT SIZE    =   ----    ----
+   XDATA SIZE       =      6    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =   ----    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

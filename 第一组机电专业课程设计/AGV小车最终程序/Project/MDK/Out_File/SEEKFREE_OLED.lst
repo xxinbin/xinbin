@@ -1,0 +1,1128 @@
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 1   
+
+
+C51 COMPILER V9.57.0.0, COMPILATION OF MODULE SEEKFREE_OLED
+OBJECT MODULE PLACED IN .\Out_File\SEEKFREE_OLED.obj
+COMPILER INVOKED BY: d:\Keil_v5\C51\BIN\C51.EXE ..\..\Libraries\seekfree_peripheral\SEEKFREE_OLED.c LARGE OMF2 OPTIMIZE(
+                    -0,SPEED) BROWSE INCDIR(..\..\Libraries\libraries;..\..\Libraries\seekfree_libraries;..\..\Libraries\seekfree_peripheral;
+                    -..\USER\inc;..\USER\src;..\CODE;..\..\Libraries\seekfree_components) DEBUG PRINT(.\Out_File\SEEKFREE_OLED.lst) TABS(2) O
+                    -BJECT(.\Out_File\SEEKFREE_OLED.obj)
+
+line level    source
+
+   1          /*********************************************************************************************************
+             -************
+   2           * COPYRIGHT NOTICE
+   3           * Copyright (c) 2018,逐飞科技
+   4           * All rights reserved.
+   5           * 技术讨论QQ群：一群：179029047(已满)  二群：244861897
+   6           *
+   7           * 以下所有内容版权均属逐飞科技所有，未经允许不得用于商业用途，
+   8           * 欢迎各位使用并传播本程序，修改内容时必须保留逐飞科技的版权声明。
+   9           *
+  10           * @file          OLED
+  11           * @company       成都逐飞科技有限公司
+  12           * @author        逐飞科技(QQ3184284598)
+  13           * @version       查看doc内version文件 版本说明
+  14           * @Software    MDK FOR C51 V9.60
+  15           * @Target core   STC8H8K64S4
+  16           * @Taobao      https://seekfree.taobao.com/
+  17           * @date          2019-04-30
+  18           * @note    
+  19                    接线定义：
+  20                    ------------------------------------ 
+  21                    OLED液晶    单片机                        
+  22                    D0          查看SEEKFREE_OLED.h文件内的OLED_SCL_PIN   宏定义
+  23                    D1          查看SEEKFREE_OLED.h文件内的OLED_SDA_PIN   宏定义            
+  24                    RES         查看SEEKFREE_OLED.h文件内的OLED_RST_PIN   宏定义    
+  25                    DC          查看SEEKFREE_OLED.h文件内的OLED_DC_PIN    宏定义
+  26                    CS          查看SEEKFREE_OLED.h文件内的OLED_CS_PIN    宏定义
+  27                    ------------------------------------ 
+  28           *********************************************************************************************************
+             -***********/
+  29          
+  30          #include "zf_spi.h"
+  31          #include "zf_delay.h"
+  32          #include "SEEKFREE_FONT.h"
+  33          #include "SEEKFREE_PRINTF.h"
+  34          #include "SEEKFREE_OLED.h"
+  35          
+  36          //--------------------------------------------------------------------------------------------------------
+             ------------
+  37          //  以下函数是使用软件SPI通信，相比较硬件SPI，软件SPI引脚更加灵活，可以使用任意普通IO
+  38          //--------------------------------------------------------------------------------------------------------
+             ------------
+  39          
+  40          //--------------------------------------------------------------------------------------------------------
+             ------------
+  41          //  @brief      内部调用，用户无需关心
+  42          //  @param      void        
+  43          //  @return             
+  44          //  @since      v1.0
+  45          //  Sample usage:               
+  46          //--------------------------------------------------------------------------------------------------------
+             ------------
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 2   
+
+  47          void oled_wrdat(uint8 dat)
+  48          {
+  49   1        uint8 i=8;
+  50   1        
+  51   1          OLED_CS(0); //使能信号端，拉低时正常使用
+  52   1        OLED_DC(1);
+  53   1        OLED_SCL(0);
+  54   1        while(i--)
+  55   1        {
+  56   2            if(dat&0x80){OLED_SDA(1);}
+  57   2            else{OLED_SDA(0);}
+  58   2            OLED_SCL(1);
+  59   2          
+  60   2            OLED_SCL(0);
+  61   2            dat<<=1;
+  62   2        }
+  63   1          OLED_CS(1); //使能信号端，拉低时正常使用
+  64   1      }
+  65          
+  66          //--------------------------------------------------------------------------------------------------------
+             ------------
+  67          //  @brief      内部调用，用户无需关心
+  68          //  @param      void        
+  69          //  @return             
+  70          //  @since      v1.0
+  71          //  Sample usage:               
+  72          //--------------------------------------------------------------------------------------------------------
+             ------------
+  73          //void oled_wr6dat(uint8 dat)
+  74          //{
+  75          //  uint8 i=6;
+  76          //    
+  77          //  OLED_CS(0); //使能信号端，拉低时正常使用
+  78          //  OLED_DC(1);
+  79          //  OLED_SCL(0);
+  80          //  while(i--)
+  81          //  {
+  82          //    if(dat&0x80){OLED_SDA(1);}
+  83          //    else{OLED_SDA(0);}
+  84          //    OLED_SCL(1);
+  85          //    OLED_SCL(0);
+  86          //    dat<<=1;
+  87          //  }
+  88          //    OLED_CS(1); //使能信号端，拉低时正常使用
+  89          //}
+  90          
+  91          //--------------------------------------------------------------------------------------------------------
+             ------------
+  92          //  @brief      内部调用，用户无需关心
+  93          //  @param      void        
+  94          //  @return             
+  95          //  @since      v1.0
+  96          //  Sample usage:               
+  97          //--------------------------------------------------------------------------------------------------------
+             ------------
+  98          void oled_wrcmd(uint8 cmd)
+  99          {
+ 100   1        uint8 i=8;
+ 101   1          
+ 102   1        OLED_CS(0); //使能信号端，拉低时正常使用
+ 103   1        OLED_DC(0);
+ 104   1        OLED_SCL(0);;
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 3   
+
+ 105   1        
+ 106   1        while(i--)
+ 107   1        {
+ 108   2          if(cmd&0x80){OLED_SDA(1);}
+ 109   2          else{OLED_SDA(0);}
+ 110   2          OLED_SCL(1);
+ 111   2          
+ 112   2          OLED_SCL(0);
+ 113   2          cmd<<=1;
+ 114   2        }
+ 115   1          OLED_CS(1); //使能信号端，拉低时正常使用
+ 116   1      }
+ 117          
+ 118          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 119          //  @brief      内部调用，用户无需关心
+ 120          //  @param      void        
+ 121          //  @return             
+ 122          //  @since      v1.0
+ 123          //  Sample usage:               
+ 124          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 125          void oled_hexascii(uint16 hex,int8 * Print)
+ 126          {
+ 127   1        uint8 hexcheck ;
+ 128   1        uint8 TEMP ;
+ 129   1        TEMP = 6 ;
+ 130   1        Print[TEMP ]='\0';
+ 131   1        while(TEMP)
+ 132   1        {
+ 133   2            TEMP -- ;
+ 134   2            hexcheck  =  hex%10 ;
+ 135   2            hex   /=10 ;
+ 136   2            Print[TEMP ]  = hexcheck + 0x30 ;
+ 137   2        }
+ 138   1        
+ 139   1      }
+ 140          
+ 141          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 142          //  @brief      OLED初始化函数
+ 143          //  @param      NULL
+ 144          //  @return     void
+ 145          //  @since      v1.0
+ 146          //  Sample usage:     
+ 147          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 148          void oled_init(void)
+ 149          {
+ 150   1        
+ 151   1          OLED_CS(1);
+ 152   1        OLED_SCL(1);
+ 153   1        
+ 154   1        OLED_RST(0);
+ 155   1        delay_ms(50);
+ 156   1        OLED_RST(1);
+ 157   1        
+ 158   1        oled_wrcmd(0xae);//--turn off oled panel
+ 159   1        oled_wrcmd(0x00);//---set low column address
+ 160   1        oled_wrcmd(0x10);//---set high column address
+ 161   1        oled_wrcmd(0x40);//--set start line address  Set Mapping RAM Display Start Line (0x00~0x3F)
+ 162   1        oled_wrcmd(0x81);//--set contrast control register
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 4   
+
+ 163   1        oled_wrcmd(Brightness); // Set SEG Output Current Brightness
+ 164   1          
+ 165   1      #if (0 == OLED_DISPLAY_DIR)
+ 166   1        oled_wrcmd(0xa1);//--Set SEG/Column Mapping     0xa0左右反置 0xa1正常
+ 167   1        oled_wrcmd(0xc8);//Set COM/Row Scan Direction   0xc0上下反置 0xc8正常
+ 168   1      #else
+                  oled_wrcmd(0xa0);//--Set SEG/Column Mapping     0xa0左右反置 0xa1正常
+                oled_wrcmd(0xc0);//Set COM/Row Scan Direction   0xc0上下反置 0xc8正常
+              #endif
+ 172   1          
+ 173   1        oled_wrcmd(0xa6);//--set normal display
+ 174   1        oled_wrcmd(0xa8);//--set multiplex ratio(1 to 64)
+ 175   1        oled_wrcmd(0x3f);//--1/64 duty
+ 176   1        oled_wrcmd(0xd3);//-set display offset  Shift Mapping RAM Counter (0x00~0x3F)
+ 177   1        oled_wrcmd(0x00);//-not offset
+ 178   1        oled_wrcmd(0xd5);//--set display clock divide ratio/oscillator frequency
+ 179   1        oled_wrcmd(0x80);//--set divide ratio, Set Clock as 100 Frames/Sec
+ 180   1        oled_wrcmd(0xd9);//--set pre-charge period
+ 181   1        oled_wrcmd(0xf1);//Set Pre-Charge as 15 Clocks & Discharge as 1 Clock
+ 182   1        oled_wrcmd(0xda);//--set com pins hardware configuration
+ 183   1        oled_wrcmd(0x12);
+ 184   1        oled_wrcmd(0xdb);//--set vcomh
+ 185   1        oled_wrcmd(0x40);//Set VCOM Deselect Level
+ 186   1        oled_wrcmd(0x20);//-Set Page Addressing Mode (0x00/0x01/0x02)
+ 187   1        oled_wrcmd(0x02);//
+ 188   1        oled_wrcmd(0x8d);//--set Charge Pump enable/disable
+ 189   1        oled_wrcmd(0x14);//--set(0x10) disable
+ 190   1        oled_wrcmd(0xa4);// Disable Entire Display On (0xa4/0xa5)
+ 191   1        oled_wrcmd(0xa6);// Disable Inverse Display On (0xa6/a7)
+ 192   1        oled_wrcmd(0xaf);//--turn on oled panel
+ 193   1        oled_fill(0x00);  //初始清屏
+ 194   1        oled_set_pos(0,0);
+ 195   1      }
+ 196          
+ 197          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 198          //  @brief      OLED显示坐标设置
+ 199          //  @param      x     x轴坐标设置0-127
+ 200          //  @param      y           y轴坐标设置0-7
+ 201          //  @return     void
+ 202          //  @since      v1.0
+ 203          //  Sample usage:     
+ 204          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 205          void oled_set_pos(uint8 x, uint8 y)
+ 206          {
+ 207   1      
+ 208   1          
+ 209   1          oled_wrcmd(0xb0+y);
+ 210   1          oled_wrcmd(((x&0xf0)>>4)|0x10);
+ 211   1          oled_wrcmd((x&0x0f)|0x00);
+ 212   1      }
+ 213          
+ 214          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 215          //  @brief      OLED清屏函数
+ 216          //  @param      bmp_data  填充颜色选着(0x00 or 0xff)
+ 217          //  @return     void
+ 218          //  @since      v1.0
+ 219          //  Sample usage:     
+ 220          //--------------------------------------------------------------------------------------------------------
+             ------------
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 5   
+
+ 221          void oled_fill(uint8 bmp_data)
+ 222          {
+ 223   1        uint8 y,x;
+ 224   1        
+ 225   1        for(y=0;y<8;y++)
+ 226   1        {
+ 227   2          oled_wrcmd(0xb0+y);
+ 228   2          oled_wrcmd(0x01);
+ 229   2          oled_wrcmd(0x10);
+ 230   2          for(x=0;x<X_WIDTH;x++)  oled_wrdat(bmp_data); 
+ 231   2        }
+ 232   1      }
+ 233          
+ 234          
+ 235          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 236          //  @brief      OLED控制一个坐标下8个像素的点亮与熄灭
+ 237          //  @param      x     x轴坐标设置0-127
+ 238          //  @param      y           y轴坐标设置0-7
+ 239          //  @return     void
+ 240          //  @since      v1.0
+ 241          //  Sample usage:     oled_putpixel(0,0,0xff);//将0,0坐标 8个点全部点亮
+ 242          //  Sample usage:     oled_putpixel(0,0,0x01);//将0,0坐标 最低位点亮其余7个熄灭
+ 243          //  @note                   同理可以任意控制一个坐标下8个像素的点亮与熄灭
+ 244          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 245          void oled_putpixel(uint8 x,uint8 y,uint8 data1)
+ 246          {
+ 247   1        oled_set_pos(x,y);
+ 248   1          oled_wrcmd(0xb0+y);
+ 249   1        oled_wrcmd(((x&0xf0)>>4)|0x10);
+ 250   1        oled_wrcmd((x&0x0f)|0x00);
+ 251   1        oled_wrdat(data1);
+ 252   1      }
+ 253          
+ 254          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 255          //  @brief      OLED关闭一个坐标所有亮点
+ 256          //  @param      x     x轴坐标设置0-127
+ 257          //  @param      y           y轴坐标设置0-7
+ 258          //  @return     void
+ 259          //  @since      v1.0
+ 260          //  Sample usage:     
+ 261          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 262          void oled_clrpixel(uint8 x,uint8 y)
+ 263          {
+ 264   1        oled_set_pos(x,y);
+ 265   1          oled_wrcmd(0xb0+y);
+ 266   1        oled_wrcmd(((x&0xf0)>>4)|0x10);
+ 267   1        oled_wrcmd((x&0x0f)|0x00);
+ 268   1        oled_wrdat(0x00);
+ 269   1      }
+ 270          
+ 271          
+ 272          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 273          //  @brief      OLED显示字符串(6*8字体)
+ 274          //  @param      x     x轴坐标设置0-127
+ 275          //  @param      y           y轴坐标设置0-7
+ 276          //  @param      ch[]        字符串
+ 277          //  @return     void
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 6   
+
+ 278          //  @since      v1.0
+ 279          //  Sample usage:     
+ 280          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 281          void oled_p6x8str(uint8 x,uint8 y,const int8 ch[])
+ 282          {
+ 283   1        uint8 c=0,i=0,j=0;
+ 284   1        while (ch[j]!='\0')
+ 285   1        {
+ 286   2            c =ch[j]-32;
+ 287   2            if(x>126){x=0;y++;}
+ 288   2            oled_set_pos(x,y);
+ 289   2            for(i=0;i<6;i++)  oled_wrdat(oled_6x8[c][i]);
+ 290   2            x+=6;
+ 291   2            j++;
+ 292   2        }
+ 293   1      }
+ 294          
+ 295          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 296          //  @brief      OLED显示字符串(8*16字体)
+ 297          //  @param      x     x轴坐标设置0-127
+ 298          //  @param      y           y轴坐标设置0-7
+ 299          //  @param      ch[]        字符串
+ 300          //  @return     void
+ 301          //  @since      v1.0
+ 302          //  Sample usage:     务必注意，本函数字符列高位16，因此y应该是每次递增2
+ 303          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 304          void oled_p8x16str(uint8 x,uint8 y,const int8 ch[])
+ 305          {
+ 306   1        uint8 c=0,i=0,j=0;
+ 307   1        
+ 308   1        while (ch[j]!='\0')
+ 309   1        {
+ 310   2            c =ch[j]-32;
+ 311   2            if(x>120){x=0;y++;}
+ 312   2          
+ 313   2            oled_set_pos(x,y);
+ 314   2            for(i=0;i<8;i++)  oled_wrdat(oled_8x16[c*16+i]);
+ 315   2              
+ 316   2            oled_set_pos(x,y+1);
+ 317   2            for(i=0;i<8;i++)  oled_wrdat(oled_8x16[c*16+i+8]);
+ 318   2              
+ 319   2            x+=8;
+ 320   2            j++;
+ 321   2        }
+ 322   1      }
+ 323          
+ 324          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 325          //  @brief      OLED显示无符号数(6*8字体)
+ 326          //  @param      x     x轴坐标设置0-127
+ 327          //  @param      y           y轴坐标设置0-7
+ 328          //  @param      num         无符号数
+ 329          //  @return     void
+ 330          //  @since      v1.0
+ 331          //  Sample usage:     
+ 332          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 333          void oled_uint16(uint8 x, uint8 y, uint16 num)
+ 334          {
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 7   
+
+ 335   1        int8 ch[7];
+ 336   1        
+ 337   1        oled_hexascii(num,ch);
+ 338   1          
+ 339   1          oled_p6x8str(x, y, &ch[1]);     //显示数字  6*8字体
+ 340   1          //oled_p8x16str(x, y, &ch[1]);  //显示数字  8*16字体
+ 341   1      }
+ 342          
+ 343          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 344          //  @brief      OLED显示有符号数(6*8字体)
+ 345          //  @param      x     x轴坐标设置0-127
+ 346          //  @param      y           y轴坐标设置0-7
+ 347          //  @param      num         有符号数
+ 348          //  @return     void
+ 349          //  @since      v1.0
+ 350          //  Sample usage:     
+ 351          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 352          void oled_int16(uint8 x, uint8 y, int16 num)
+ 353          {
+ 354   1        int8 ch[7];
+ 355   1        if(num<0)   {num = -num;oled_p6x8str(x, y, "-");}
+ 356   1        else         oled_p6x8str(x, y, " ");
+ 357   1        x+=6;       
+ 358   1          
+ 359   1        oled_hexascii(num,ch);
+ 360   1          oled_p6x8str(x, y, &ch[1]);     //显示数字  6*8字体
+ 361   1      }
+ 362          
+ 363          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 364          //  @brief      OLED显示32位有符号(去除整数部分无效的0)
+ 365          //  @param      x     x轴坐标设置0-127
+ 366          //  @param      y           y轴坐标设置0-7
+ 367          //  @param      dat         需要显示的变量，数据类型uint32
+ 368          //  @param      num         需要显示的位数 最高10位  不包含正负号
+ 369          //  @return     void
+ 370          //  @since      v1.0
+ 371          //  Sample usage:           oled_printf_int32(0,0,x,5);//x可以为int32 uint16 int16 uint8 int8类型
+ 372          //  Sample usage:           负数会显示一个 ‘-’号   正数显示一个空格
+ 373          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 374          void oled_printf_int32(uint16 x,uint16 y,int32 dat,uint8 num)
+ 375          {
+ 376   1          int8    buff[34];
+ 377   1          uint8   length;
+ 378   1          
+ 379   1          if(10<num)      num = 10;
+ 380   1          
+ 381   1          num++;
+ 382   1          if(0>dat)   length = zf_sprintf( &buff[0],"%d",dat);//负数
+ 383   1          else
+ 384   1          {
+ 385   2              buff[0] = ' ';
+ 386   2              length = zf_sprintf( &buff[1],"%d",dat);
+ 387   2              length++;
+ 388   2          }
+ 389   1          while(length < num)
+ 390   1          {
+ 391   2              buff[length] = ' ';
+ 392   2              length++;
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 8   
+
+ 393   2          }
+ 394   1          buff[num] = '\0';
+ 395   1          
+ 396   1          oled_p6x8str(x, y, buff); //显示数字
+ 397   1      }
+ 398          
+ 399          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 400          //  @brief      OLED显示浮点数(去除整数部分无效的0)
+ 401          //  @param      x     x轴坐标设置0-127
+ 402          //  @param      y           y轴坐标设置0-7
+ 403          //  @param      dat         需要显示的变量，数据类型float或double
+ 404          //  @param      num         整数位显示长度   最高10位  
+ 405          //  @param      pointnum    小数位显示长度   最高6位
+ 406          //  @return     void
+ 407          //  @since      v1.0
+ 408          //  Sample usage:           oled_printf_float(0,0,x,2,3);//显示浮点数   整数显示2位   小数显示三位
+ 409          //  @note                   特别注意当发现小数部分显示的值与你写入的值不一样的时候，
+ 410          //                          可能是由于浮点数精度丢失问题导致的，这并不是显示函数的问题，
+ 411          //                          有关问题的详情，请自行百度学习   浮点数精度丢失问题。
+ 412          //                          负数会显示一个 ‘-’号   正数显示一个空格
+ 413          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 414          void oled_printf_float(uint16 x,uint16 y,double dat,uint8 num,uint8 pointnum)
+ 415          {
+ 416   1          uint8   length;
+ 417   1        int8    buff[34];
+ 418   1        int8    start,end,point;
+ 419   1      
+ 420   1        if(6<pointnum)  pointnum = 6;
+ 421   1          if(10<num)      num = 10;
+ 422   1              
+ 423   1          if(0>dat)   length = zf_sprintf( &buff[0],"%f",dat);//负数
+ 424   1          else
+ 425   1          {
+ 426   2              length = zf_sprintf( &buff[1],"%f",dat);
+ 427   2              length++;
+ 428   2          }
+ 429   1          point = length - 7;         //计算小数点位置
+ 430   1          start = point - num - 1;    //计算起始位
+ 431   1          end = point + pointnum + 1; //计算结束位
+ 432   1          while(0>start)//整数位不够  末尾应该填充空格
+ 433   1          {
+ 434   2              buff[end] = ' ';
+ 435   2              end++;
+ 436   2              start++;
+ 437   2          }
+ 438   1          
+ 439   1          if(0>dat)   buff[start] = '-';
+ 440   1          else        buff[start] = ' ';
+ 441   1          
+ 442   1          buff[end] = '\0';
+ 443   1          
+ 444   1          oled_p6x8str(x, y, buff); //显示数字
+ 445   1      }
+ 446          
+ 447          
+ 448          
+ 449          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 450          //  @brief      OLED显示图像
+ 451          //  @param      high      图像高度
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 9   
+
+ 452          //  @param      width     图像宽度
+ 453          //  @param      *p        图像地址（数组）
+ 454          //  @param      value     二值化阀值
+ 455          //  @return     void
+ 456          //  @since      v1.0
+ 457          //  Sample usage: 
+ 458          //  @Note       使用Image2lcd V3.2软件取模   C语言数组   水平扫描   
+ 459          //              宽度高度自行设置   颜色反转  256色
+ 460          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 461          void oled_dis_bmp(uint16 high, uint16 width, uint8 *p,uint8 value)
+ 462          {
+ 463   1          int16 i,j;
+ 464   1          int16 temp,temp1;
+ 465   1          uint8 dat;
+ 466   1          
+ 467   1          
+ 468   1          temp1 = high%8;
+ 469   1          if(temp1 == 0) temp = high/8;
+ 470   1          else           temp = high/8+1;
+ 471   1      
+ 472   1          for(i=0; i<temp; i++)
+ 473   1          {
+ 474   2              oled_set_pos(0,i);
+ 475   2              for(j=0; j<width; j++)
+ 476   2              {
+ 477   3                  dat = 0;
+ 478   3                  if( i<(temp-1) || !temp1 || temp1>=1)dat |= (*(p+i*8*width+j+width*0) > value? 1: 0)<<0;
+ 479   3                  if( i<(temp-1) || !temp1 || temp1>=2)dat |= (*(p+i*8*width+j+width*1) > value? 1: 0)<<1;
+ 480   3                  if( i<(temp-1) || !temp1 || temp1>=3)dat |= (*(p+i*8*width+j+width*2) > value? 1: 0)<<2;
+ 481   3                  if( i<(temp-1) || !temp1 || temp1>=4)dat |= (*(p+i*8*width+j+width*3) > value? 1: 0)<<3;
+ 482   3                  if( i<(temp-1) || !temp1 || temp1>=5)dat |= (*(p+i*8*width+j+width*4) > value? 1: 0)<<4;
+ 483   3                  if( i<(temp-1) || !temp1 || temp1>=6)dat |= (*(p+i*8*width+j+width*5) > value? 1: 0)<<5;
+ 484   3                  if( i<(temp-1) || !temp1 || temp1>=7)dat |= (*(p+i*8*width+j+width*6) > value? 1: 0)<<6;
+ 485   3                  if( i<(temp-1) || !temp1 || temp1>=8)dat |= (*(p+i*8*width+j+width*7) > value? 1: 0)<<7;
+ 486   3                 
+ 487   3                  oled_wrdat(dat);
+ 488   3              }
+ 489   2          }
+ 490   1      }
+ 491          
+ 492          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 493          //  @brief      汉字显示
+ 494          //  @param      x       横坐标 0-127
+ 495          //  @param      y       纵坐标 0-7
+ 496          //  @param      size    取模的时候设置的汉字字体大小，也就是一个汉字占用的点阵长宽为多少个点，取模的时候需
+             -要长宽是一样的。
+ 497          //  @param      *p      需要显示的汉字数组
+ 498          //  @param      len     需要显示多少位
+ 499          //  @return     void
+ 500          //  @since      v1.0
+ 501          //  Sample usage:   
+ 502          //  @Note       使用PCtoLCD2002软件取模       阴码、逐行式、顺向   16*16
+ 503          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 504          void oled_print_chinese(uint8 x, uint8 y, uint8 size, const uint8 *p, uint8 len)
+ 505          {
+ 506   1          int16 i,j,k;
+ 507   1          
+ 508   1          for(i=0; i<len; i++)
+ 509   1          {
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 10  
+
+ 510   2              for(j=0; j<(size/8); j++)
+ 511   2              {
+ 512   3                  oled_set_pos(x+i*size,y+j);
+ 513   3                  for(k=0; k<16; k++)
+ 514   3                  {
+ 515   4                      oled_wrdat(*p);
+ 516   4                      p++;
+ 517   4                  }
+ 518   3              }
+ 519   2          }
+ 520   1      }
+ 521          
+ 522          
+ 523          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 524          //  以下函数是使用硬件SPI通信，相比较软件IIC，速度比软件IIC快。
+ 525          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 526          
+ 527          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 528          //  @brief      内部调用，用户无需关心
+ 529          //  @param      void        
+ 530          //  @return             
+ 531          //  @since      v1.0
+ 532          //  Sample usage:               
+ 533          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 534          void oled_wrdat_spi(uint8 dat)
+ 535          {
+ 536   1          OLED_SPI_CS(0); //使能信号端，拉低时正常使用
+ 537   1        OLED_SPI_DC(1);
+ 538   1        spi_mosi(dat);
+ 539   1          OLED_SPI_CS(1); //使能信号端，拉低时正常使用
+ 540   1      
+ 541   1        
+ 542   1      }
+ 543          
+ 544          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 545          //  @brief      内部调用，用户无需关心
+ 546          //  @param      void        
+ 547          //  @return             
+ 548          //  @since      v1.0
+ 549          //  Sample usage:               
+ 550          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 551          //void oled_wr6dat_spi(uint8 dat)
+ 552          //{
+ 553          //  uint8 i=6;
+ 554          //    
+ 555          //  OLED_SPI_CS(0); //使能信号端，拉低时正常使用
+ 556          //  OLED_SPI_DC(1);
+ 557          //  OLED_SCL(0);
+ 558          //  while(i--)
+ 559          //  {
+ 560          //    if(dat&0x80){OLED_SDA(1);}
+ 561          //    else{OLED_SDA(0);}
+ 562          //    OLED_SCL(1);
+ 563          //    OLED_SCL(0);
+ 564          //    dat<<=1;
+ 565          //  }
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 11  
+
+ 566          //    OLED_SPI_CS(1); //使能信号端，拉低时正常使用
+ 567          //}
+ 568          
+ 569          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 570          //  @brief      内部调用，用户无需关心
+ 571          //  @param      void        
+ 572          //  @return             
+ 573          //  @since      v1.0
+ 574          //  Sample usage:               
+ 575          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 576          void oled_wrcmd_spi(uint8 cmd)
+ 577          {
+ 578   1        OLED_SPI_CS(0); //使能信号端，拉低时正常使用
+ 579   1        OLED_SPI_DC(0);
+ 580   1        spi_mosi(cmd);
+ 581   1          OLED_SPI_CS(1); //使能信号端，拉低时正常使用
+ 582   1      }
+ 583          
+ 584          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 585          //  @brief      内部调用，用户无需关心
+ 586          //  @param      void        
+ 587          //  @return             
+ 588          //  @since      v1.0
+ 589          //  Sample usage:               
+ 590          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 591          void oled_hexascii_spi(uint16 hex,int8 * Print)
+ 592          {
+ 593   1        uint8 hexcheck ;
+ 594   1        uint8 TEMP ;
+ 595   1        TEMP = 6 ;
+ 596   1        Print[TEMP ]='\0';
+ 597   1        while(TEMP)
+ 598   1        {
+ 599   2            TEMP -- ;
+ 600   2            hexcheck  =  hex%10 ;
+ 601   2            hex   /=10 ;
+ 602   2            Print[TEMP ]  = hexcheck + 0x30 ;
+ 603   2        }
+ 604   1        
+ 605   1      }
+ 606          
+ 607          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 608          //  @brief      OLED初始化函数
+ 609          //  @param      NULL
+ 610          //  @return     void
+ 611          //  @since      v1.0
+ 612          //  Sample usage:     
+ 613          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 614          void oled_init_spi(void)
+ 615          {
+ 616   1        
+ 617   1          OLED_SPI_CS(1);
+ 618   1        
+ 619   1          spi_init(OLED_SPI_N, OLED_SPI_SCLK_PIN, OLED_SPI_MOSI_PIN, OLED_SPI_MISO_PIN, 0, MASTER, SPI_SYSclk_DI
+             -V_4);
+ 620   1        
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 12  
+
+ 621   1        OLED_SPI_RST(0);
+ 622   1        delay_ms(50);
+ 623   1        OLED_SPI_RST(1);
+ 624   1        
+ 625   1        oled_wrcmd_spi(0xae);//--turn off oled panel
+ 626   1        oled_wrcmd_spi(0x00);//---set low column address
+ 627   1        oled_wrcmd_spi(0x10);//---set high column address
+ 628   1        oled_wrcmd_spi(0x40);//--set start line address  Set Mapping RAM Display Start Line (0x00~0x3F)
+ 629   1        oled_wrcmd_spi(0x81);//--set contrast control register
+ 630   1        oled_wrcmd_spi(Brightness); // Set SEG Output Current Brightness
+ 631   1          
+ 632   1      #if (0 == OLED_DISPLAY_DIR)
+ 633   1        oled_wrcmd_spi(0xa1);//--Set SEG/Column Mapping     0xa0左右反置 0xa1正常
+ 634   1        oled_wrcmd_spi(0xc8);//Set COM/Row Scan Direction   0xc0上下反置 0xc8正常
+ 635   1      #else
+                  oled_wrcmd_spi(0xa0);//--Set SEG/Column Mapping     0xa0左右反置 0xa1正常
+                oled_wrcmd_spi(0xc0);//Set COM/Row Scan Direction   0xc0上下反置 0xc8正常
+              #endif
+ 639   1          
+ 640   1        oled_wrcmd_spi(0xa6);//--set normal display
+ 641   1        oled_wrcmd_spi(0xa8);//--set multiplex ratio(1 to 64)
+ 642   1        oled_wrcmd_spi(0x3f);//--1/64 duty
+ 643   1        oled_wrcmd_spi(0xd3);//-set display offset  Shift Mapping RAM Counter (0x00~0x3F)
+ 644   1        oled_wrcmd_spi(0x00);//-not offset
+ 645   1        oled_wrcmd_spi(0xd5);//--set display clock divide ratio/oscillator frequency
+ 646   1        oled_wrcmd_spi(0x80);//--set divide ratio, Set Clock as 100 Frames/Sec
+ 647   1        oled_wrcmd_spi(0xd9);//--set pre-charge period
+ 648   1        oled_wrcmd_spi(0xf1);//Set Pre-Charge as 15 Clocks & Discharge as 1 Clock
+ 649   1        oled_wrcmd_spi(0xda);//--set com pins hardware configuration
+ 650   1        oled_wrcmd_spi(0x12);
+ 651   1        oled_wrcmd_spi(0xdb);//--set vcomh
+ 652   1        oled_wrcmd_spi(0x40);//Set VCOM Deselect Level
+ 653   1        oled_wrcmd_spi(0x20);//-Set Page Addressing Mode (0x00/0x01/0x02)
+ 654   1        oled_wrcmd_spi(0x02);//
+ 655   1        oled_wrcmd_spi(0x8d);//--set Charge Pump enable/disable
+ 656   1        oled_wrcmd_spi(0x14);//--set(0x10) disable
+ 657   1        oled_wrcmd_spi(0xa4);// Disable Entire Display On (0xa4/0xa5)
+ 658   1        oled_wrcmd_spi(0xa6);// Disable Inverse Display On (0xa6/a7)
+ 659   1        oled_wrcmd_spi(0xaf);//--turn on oled panel
+ 660   1        oled_fill_spi(0x00);  //初始清屏
+ 661   1        oled_set_pos_spi(0,0);
+ 662   1      }
+ 663          
+ 664          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 665          //  @brief      OLED显示坐标设置
+ 666          //  @param      x     x轴坐标设置0-127
+ 667          //  @param      y           y轴坐标设置0-7
+ 668          //  @return     void
+ 669          //  @since      v1.0
+ 670          //  Sample usage:     
+ 671          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 672          void oled_set_pos_spi(uint8 x, uint8 y)
+ 673          {
+ 674   1      
+ 675   1          
+ 676   1          oled_wrcmd_spi(0xb0+y);
+ 677   1          oled_wrcmd_spi(((x&0xf0)>>4)|0x10);
+ 678   1          oled_wrcmd_spi((x&0x0f)|0x00);
+ 679   1      }
+ 680          
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 13  
+
+ 681          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 682          //  @brief      OLED清屏函数
+ 683          //  @param      bmp_data  填充颜色选着(0x00 or 0xff)
+ 684          //  @return     void
+ 685          //  @since      v1.0
+ 686          //  Sample usage:     
+ 687          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 688          void oled_fill_spi(uint8 bmp_data)
+ 689          {
+ 690   1        uint8 y,x;
+ 691   1        
+ 692   1        for(y=0;y<8;y++)
+ 693   1        {
+ 694   2          oled_wrcmd_spi(0xb0+y);
+ 695   2          oled_wrcmd_spi(0x01);
+ 696   2          oled_wrcmd_spi(0x10);
+ 697   2          for(x=0;x<X_WIDTH;x++)  oled_wrdat_spi(bmp_data); 
+ 698   2        }
+ 699   1      }
+ 700          
+ 701          
+ 702          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 703          //  @brief      OLED控制一个坐标下8个像素的点亮与熄灭
+ 704          //  @param      x     x轴坐标设置0-127
+ 705          //  @param      y           y轴坐标设置0-7
+ 706          //  @return     void
+ 707          //  @since      v1.0
+ 708          //  Sample usage:     oled_putpixel(0,0,0xff);//将0,0坐标 8个点全部点亮
+ 709          //  Sample usage:     oled_putpixel(0,0,0x01);//将0,0坐标 最低位点亮其余7个熄灭
+ 710          //  @note                   同理可以任意控制一个坐标下8个像素的点亮与熄灭
+ 711          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 712          void oled_putpixel_spi(uint8 x,uint8 y,uint8 data1)
+ 713          {
+ 714   1        oled_set_pos_spi(x,y);
+ 715   1          oled_wrcmd_spi(0xb0+y);
+ 716   1        oled_wrcmd_spi(((x&0xf0)>>4)|0x10);
+ 717   1        oled_wrcmd_spi((x&0x0f)|0x00);
+ 718   1        oled_wrdat_spi(data1);
+ 719   1      }
+ 720          
+ 721          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 722          //  @brief      OLED关闭一个坐标所有亮点
+ 723          //  @param      x     x轴坐标设置0-127
+ 724          //  @param      y           y轴坐标设置0-7
+ 725          //  @return     void
+ 726          //  @since      v1.0
+ 727          //  Sample usage:     
+ 728          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 729          void oled_clrpixel_spi(uint8 x,uint8 y)
+ 730          {
+ 731   1        oled_set_pos_spi(x,y);
+ 732   1          oled_wrcmd_spi(0xb0+y);
+ 733   1        oled_wrcmd_spi(((x&0xf0)>>4)|0x10);
+ 734   1        oled_wrcmd_spi((x&0x0f)|0x00);
+ 735   1        oled_wrdat_spi(0x00);
+ 736   1      }
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 14  
+
+ 737          
+ 738          
+ 739          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 740          //  @brief      OLED显示字符串(6*8字体)
+ 741          //  @param      x     x轴坐标设置0-127
+ 742          //  @param      y           y轴坐标设置0-7
+ 743          //  @param      ch[]        字符串
+ 744          //  @return     void
+ 745          //  @since      v1.0
+ 746          //  Sample usage:     
+ 747          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 748          void oled_p6x8str_spi(uint8 x,uint8 y,const int8 ch[])
+ 749          {
+ 750   1        uint8 c=0,i=0,j=0;
+ 751   1        while (ch[j]!='\0')
+ 752   1        {
+ 753   2            c =ch[j]-32;
+ 754   2            if(x>126){x=0;y++;}
+ 755   2            oled_set_pos_spi(x,y);
+ 756   2            for(i=0;i<6;i++)  oled_wrdat_spi(oled_6x8[c][i]);
+ 757   2            x+=6;
+ 758   2            j++;
+ 759   2        }
+ 760   1      }
+ 761          
+ 762          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 763          //  @brief      OLED显示字符串(8*16字体)
+ 764          //  @param      x     x轴坐标设置0-127
+ 765          //  @param      y           y轴坐标设置0-7
+ 766          //  @param      ch[]        字符串
+ 767          //  @return     void
+ 768          //  @since      v1.0
+ 769          //  Sample usage:     务必注意，本函数字符列高位16，因此y应该是每次递增2
+ 770          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 771          void oled_p8x16str_spi(uint8 x,uint8 y,const int8 ch[])
+ 772          {
+ 773   1        uint8 c=0,i=0,j=0;
+ 774   1        
+ 775   1        while (ch[j]!='\0')
+ 776   1        {
+ 777   2            c =ch[j]-32;
+ 778   2            if(x>120){x=0;y++;}
+ 779   2          
+ 780   2            oled_set_pos_spi(x,y);
+ 781   2            for(i=0;i<8;i++)  oled_wrdat_spi(oled_8x16[c*16+i]);
+ 782   2              
+ 783   2            oled_set_pos_spi(x,y+1);
+ 784   2            for(i=0;i<8;i++)  oled_wrdat_spi(oled_8x16[c*16+i+8]);
+ 785   2              
+ 786   2            x+=8;
+ 787   2            j++;
+ 788   2        }
+ 789   1      }
+ 790          
+ 791          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 792          //  @brief      OLED显示无符号数(6*8字体)
+ 793          //  @param      x     x轴坐标设置0-127
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 15  
+
+ 794          //  @param      y           y轴坐标设置0-7
+ 795          //  @param      num         无符号数
+ 796          //  @return     void
+ 797          //  @since      v1.0
+ 798          //  Sample usage:     
+ 799          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 800          void oled_uint16_spi(uint8 x, uint8 y, uint16 num)
+ 801          {
+ 802   1        int8 ch[7];
+ 803   1        
+ 804   1        oled_hexascii_spi(num,ch);
+ 805   1          
+ 806   1          oled_p6x8str_spi(x, y, &ch[1]);     //显示数字  6*8字体
+ 807   1          //oled_p8x16str(x, y, &ch[1]);  //显示数字  8*16字体
+ 808   1      }
+ 809          
+ 810          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 811          //  @brief      OLED显示有符号数(6*8字体)
+ 812          //  @param      x     x轴坐标设置0-127
+ 813          //  @param      y           y轴坐标设置0-7
+ 814          //  @param      num         有符号数
+ 815          //  @return     void
+ 816          //  @since      v1.0
+ 817          //  Sample usage:     
+ 818          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 819          void oled_int16_spi(uint8 x, uint8 y, int16 num)
+ 820          {
+ 821   1        int8 ch[7];
+ 822   1        if(num<0)   {num = -num;oled_p6x8str_spi(x, y, "-");}
+ 823   1        else         oled_p6x8str_spi(x, y, " ");
+ 824   1        x+=6;       
+ 825   1          
+ 826   1        oled_hexascii_spi(num,ch);
+ 827   1          oled_p6x8str_spi(x, y, &ch[1]);     //显示数字  6*8字体
+ 828   1      }
+ 829          
+ 830          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 831          //  @brief      OLED显示32位有符号(去除整数部分无效的0)
+ 832          //  @param      x     x轴坐标设置0-127
+ 833          //  @param      y           y轴坐标设置0-7
+ 834          //  @param      dat         需要显示的变量，数据类型uint32
+ 835          //  @param      num         需要显示的位数 最高10位  不包含正负号
+ 836          //  @return     void
+ 837          //  @since      v1.0
+ 838          //  Sample usage:           oled_printf_int32(0,0,x,5);//x可以为int32 uint16 int16 uint8 int8类型
+ 839          //  Sample usage:           负数会显示一个 ‘-’号   正数显示一个空格
+ 840          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 841          void oled_printf_int32_spi(uint16 x,uint16 y,int32 dat,uint8 num)
+ 842          {
+ 843   1          int8    buff[34];
+ 844   1          uint8   length;
+ 845   1          
+ 846   1          if(10<num)      num = 10;
+ 847   1          
+ 848   1          num++;
+ 849   1          if(0>dat)   length = zf_sprintf( &buff[0],"%d",dat);//负数
+ 850   1          else
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 16  
+
+ 851   1          {
+ 852   2              buff[0] = ' ';
+ 853   2              length = zf_sprintf( &buff[1],"%d",dat);
+ 854   2              length++;
+ 855   2          }
+ 856   1          while(length < num)
+ 857   1          {
+ 858   2              buff[length] = ' ';
+ 859   2              length++;
+ 860   2          }
+ 861   1          buff[num] = '\0';
+ 862   1          
+ 863   1          oled_p6x8str_spi(x, y, buff); //显示数字
+ 864   1      }
+ 865          
+ 866          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 867          //  @brief      OLED显示浮点数(去除整数部分无效的0)
+ 868          //  @param      x     x轴坐标设置0-127
+ 869          //  @param      y           y轴坐标设置0-7
+ 870          //  @param      dat         需要显示的变量，数据类型float或double
+ 871          //  @param      num         整数位显示长度   最高10位  
+ 872          //  @param      pointnum    小数位显示长度   最高6位
+ 873          //  @return     void
+ 874          //  @since      v1.0
+ 875          //  Sample usage:           oled_printf_float(0,0,x,2,3);//显示浮点数   整数显示2位   小数显示三位
+ 876          //  @note                   特别注意当发现小数部分显示的值与你写入的值不一样的时候，
+ 877          //                          可能是由于浮点数精度丢失问题导致的，这并不是显示函数的问题，
+ 878          //                          有关问题的详情，请自行百度学习   浮点数精度丢失问题。
+ 879          //                          负数会显示一个 ‘-’号   正数显示一个空格
+ 880          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 881          void oled_printf_float_spi(uint16 x,uint16 y,double dat,uint8 num,uint8 pointnum)
+ 882          {
+ 883   1          uint8   length;
+ 884   1        int8    buff[34];
+ 885   1        int8    start,end,point;
+ 886   1      
+ 887   1        if(6<pointnum)  pointnum = 6;
+ 888   1          if(10<num)      num = 10;
+ 889   1              
+ 890   1          if(0>dat)   length = zf_sprintf( &buff[0],"%f",dat);//负数
+ 891   1          else
+ 892   1          {
+ 893   2              length = zf_sprintf( &buff[1],"%f",dat);
+ 894   2              length++;
+ 895   2          }
+ 896   1          point = length - 7;         //计算小数点位置
+ 897   1          start = point - num - 1;    //计算起始位
+ 898   1          end = point + pointnum + 1; //计算结束位
+ 899   1          while(0>start)//整数位不够  末尾应该填充空格
+ 900   1          {
+ 901   2              buff[end] = ' ';
+ 902   2              end++;
+ 903   2              start++;
+ 904   2          }
+ 905   1          
+ 906   1          if(0>dat)   buff[start] = '-';
+ 907   1          else        buff[start] = ' ';
+ 908   1          
+ 909   1          buff[end] = '\0';
+ 910   1          
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 17  
+
+ 911   1          oled_p6x8str_spi(x, y, buff); //显示数字
+ 912   1      }
+ 913          
+ 914          
+ 915          
+ 916          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 917          //  @brief      OLED显示图像
+ 918          //  @param      high      图像高度
+ 919          //  @param      width     图像宽度
+ 920          //  @param      *p        图像地址（数组）
+ 921          //  @param      value     二值化阀值
+ 922          //  @return     void
+ 923          //  @since      v1.0
+ 924          //  Sample usage: 
+ 925          //  @Note       使用Image2lcd V3.2软件取模   C语言数组   水平扫描   
+ 926          //              宽度高度自行设置   颜色反转  256色
+ 927          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 928          void oled_dis_bmp_spi(uint16 high, uint16 width, uint8 *p,uint8 value)
+ 929          {
+ 930   1          int16 i,j;
+ 931   1          int16 temp,temp1;
+ 932   1          uint8 dat;
+ 933   1          
+ 934   1          
+ 935   1          temp1 = high%8;
+ 936   1          if(temp1 == 0) temp = high/8;
+ 937   1          else           temp = high/8+1;
+ 938   1      
+ 939   1          for(i=0; i<temp; i++)
+ 940   1          {
+ 941   2              oled_set_pos_spi(0,i);
+ 942   2              for(j=0; j<width; j++)
+ 943   2              {
+ 944   3                  dat = 0;
+ 945   3                  if( i<(temp-1) || !temp1 || temp1>=1)dat |= (*(p+i*8*width+j+width*0) > value? 1: 0)<<0;
+ 946   3                  if( i<(temp-1) || !temp1 || temp1>=2)dat |= (*(p+i*8*width+j+width*1) > value? 1: 0)<<1;
+ 947   3                  if( i<(temp-1) || !temp1 || temp1>=3)dat |= (*(p+i*8*width+j+width*2) > value? 1: 0)<<2;
+ 948   3                  if( i<(temp-1) || !temp1 || temp1>=4)dat |= (*(p+i*8*width+j+width*3) > value? 1: 0)<<3;
+ 949   3                  if( i<(temp-1) || !temp1 || temp1>=5)dat |= (*(p+i*8*width+j+width*4) > value? 1: 0)<<4;
+ 950   3                  if( i<(temp-1) || !temp1 || temp1>=6)dat |= (*(p+i*8*width+j+width*5) > value? 1: 0)<<5;
+ 951   3                  if( i<(temp-1) || !temp1 || temp1>=7)dat |= (*(p+i*8*width+j+width*6) > value? 1: 0)<<6;
+ 952   3                  if( i<(temp-1) || !temp1 || temp1>=8)dat |= (*(p+i*8*width+j+width*7) > value? 1: 0)<<7;
+ 953   3                 
+ 954   3                  oled_wrdat_spi(dat);
+ 955   3              }
+ 956   2          }
+ 957   1      }
+ 958          
+ 959          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 960          //  @brief      汉字显示
+ 961          //  @param      x       横坐标 0-127
+ 962          //  @param      y       纵坐标 0-7
+ 963          //  @param      size    取模的时候设置的汉字字体大小，也就是一个汉字占用的点阵长宽为多少个点，取模的时候需
+             -要长宽是一样的。
+ 964          //  @param      *p      需要显示的汉字数组
+ 965          //  @param      len     需要显示多少位
+ 966          //  @return     void
+ 967          //  @since      v1.0
+ 968          //  Sample usage:   
+C51 COMPILER V9.57.0.0   SEEKFREE_OLED                                                     11/03/2026 00:04:12 PAGE 18  
+
+ 969          //  @Note       使用PCtoLCD2002软件取模       阴码、逐行式、顺向   16*16
+ 970          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 971          void oled_print_chinese_spi(uint8 x, uint8 y, uint8 size, const uint8 *p, uint8 len)
+ 972          {
+ 973   1          int16 i,j,k;
+ 974   1          
+ 975   1          for(i=0; i<len; i++)
+ 976   1          {
+ 977   2              for(j=0; j<(size/8); j++)
+ 978   2              {
+ 979   3                  oled_set_pos_spi(x+i*size,y+j);
+ 980   3                  for(k=0; k<16; k++)
+ 981   3                  {
+ 982   4                      oled_wrdat_spi(*p);
+ 983   4                      p++;
+ 984   4                  }
+ 985   3              }
+ 986   2          }
+ 987   1      }
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =   8392    ----
+   CONSTANT SIZE    =     10    ----
+   XDATA SIZE       =    360    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =   ----    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

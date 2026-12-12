@@ -1,0 +1,1114 @@
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 1   
+
+
+C51 COMPILER V9.57.0.0, COMPILATION OF MODULE SEEKFREE_DL1A
+OBJECT MODULE PLACED IN .\Out_File\SEEKFREE_DL1A.obj
+COMPILER INVOKED BY: d:\Keil_v5\C51\BIN\C51.EXE ..\..\Libraries\seekfree_peripheral\SEEKFREE_DL1A.c LARGE OMF2 OPTIMIZE(
+                    -0,SPEED) BROWSE INCDIR(..\..\Libraries\libraries;..\..\Libraries\seekfree_libraries;..\..\Libraries\seekfree_peripheral;
+                    -..\USER\inc;..\USER\src;..\CODE;..\..\Libraries\seekfree_components) DEBUG PRINT(.\Out_File\SEEKFREE_DL1A.lst) TABS(2) O
+                    -BJECT(.\Out_File\SEEKFREE_DL1A.obj)
+
+line level    source
+
+   1          /*********************************************************************************************************
+             -************
+   2           * COPYRIGHT NOTICE
+   3           * Copyright (c) 2021,逐飞科技
+   4           * All rights reserved.
+   5           * 技术讨论QQ群：一群：179029047(已满)  二群：244861897
+   6           *
+   7           * 以下所有内容版权均属逐飞科技所有，未经允许不得用于商业用途，
+   8           * 欢迎各位使用并传播本程序，修改内容时必须保留逐飞科技的版权声明。
+   9           *
+  10           * @file          DL1A
+  11           * @company       成都逐飞科技有限公司
+  12           * @author        逐飞科技(QQ3184284598)
+  13           * @version       查看doc内version文件 版本说明
+  14           * @Software    MDK FOR C51 V9.60
+  15           * @Target core   STC8H8K64S4
+  16           * @Taobao      https://seekfree.taobao.com/
+  17           * @date          2021-08-27
+  18           * @note    
+  19           * 接线定义：
+  20           *                   ------------------------------------
+  21           *                   模块管脚            单片机管脚
+  22           *                   SCL                 查看 SEEKFREE_DL1A.h 中 DL1A_SCL_PIN   宏定义
+  23           *                   SDA                 查看 SEEKFREE_DL1A.h 中 DL1A_SDA_PIN   宏定义
+  24           *           XS          查看 SEEKFREE_DL1A.h 中 DL1A_XSHUT_PIN 宏定义
+  25           *                   VCC                 5V 电源
+  26           *                   GND                 电源地
+  27           *                   ------------------------------------
+  28          **********************************************************************************************************
+             -**********/
+  29          
+  30          #include "zf_delay.h"
+  31          #include "SEEKFREE_DL1A.h"
+  32          
+  33          
+  34          
+  35          uint8 dl1a_finsh_flag;
+  36          uint16 dl1a_distance_mm;
+  37          
+  38          
+  39          
+  40          #define GET_DL1A_SDA        DL1A_SDA_PIN
+  41          #define DL1A_SDA_LOW()          DL1A_SDA_PIN = 0    //IO口输出低电平
+  42          #define DL1A_SDA_HIGH()         DL1A_SDA_PIN = 1    //IO口输出高电平
+  43          
+  44          #define DL1A_SCL_LOW()          DL1A_SCL_PIN = 0    //IO口输出低电平
+  45          #define DL1A_SCL_HIGH()         DL1A_SCL_PIN = 1    //IO口输出高电平
+  46          
+  47          #define ack 1      //主应答
+  48          #define no_ack 0   //从应答  
+  49          
+  50          //--------------------------------------------------------------------------------------------------------
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 2   
+
+             ------------
+  51          //  @brief      模拟IIC延时
+  52          //  @return     void            
+  53          //  @since      v1.0
+  54          //  Sample usage:       如果IIC通讯失败可以尝试增加j的值
+  55          //--------------------------------------------------------------------------------------------------------
+             ------------
+  56          static void dl1a_simiic_delay(void)
+  57          {
+  58   1          uint16 j=DL1A_SOFT_IIC_DELAY;   
+  59   1        while(j--);
+  60   1      }
+  61          
+  62          //内部使用，用户无需调用
+  63          static void dl1a_simiic_start(void)
+  64          {
+  65   1        DL1A_SDA_HIGH();
+  66   1        DL1A_SCL_HIGH();
+  67   1        dl1a_simiic_delay();
+  68   1        DL1A_SDA_LOW();
+  69   1        dl1a_simiic_delay();
+  70   1        DL1A_SCL_LOW();
+  71   1      }
+  72          
+  73          //内部使用，用户无需调用
+  74          static void dl1a_simiic_stop(void)
+  75          {
+  76   1        DL1A_SDA_LOW();
+  77   1        DL1A_SCL_LOW();
+  78   1        dl1a_simiic_delay();
+  79   1        DL1A_SCL_HIGH();
+  80   1        dl1a_simiic_delay();
+  81   1        DL1A_SDA_HIGH();
+  82   1        dl1a_simiic_delay();
+  83   1      }
+  84          
+  85          //主应答(包含ack:SDA=0和no_ack:SDA=0)
+  86          //内部使用，用户无需调用
+  87          static void dl1a_simiic_sendack(unsigned char ack_dat)
+  88          {
+  89   1          DL1A_SCL_LOW();
+  90   1        dl1a_simiic_delay();
+  91   1        if(ack_dat) DL1A_SDA_LOW();
+  92   1          else      DL1A_SDA_HIGH();
+  93   1      
+  94   1          DL1A_SCL_HIGH();
+  95   1          dl1a_simiic_delay();
+  96   1          DL1A_SCL_LOW();
+  97   1          dl1a_simiic_delay();
+  98   1      }
+  99          
+ 100          
+ 101          static int dl1a_sccb_waitack(void)
+ 102          {
+ 103   1          DL1A_SCL_LOW();
+ 104   1      
+ 105   1        dl1a_simiic_delay();
+ 106   1        
+ 107   1        DL1A_SCL_HIGH();
+ 108   1          dl1a_simiic_delay();
+ 109   1        
+ 110   1          if(GET_DL1A_SDA)           //应答为高电平，异常，通信失败
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 3   
+
+ 111   1          {
+ 112   2      
+ 113   2              DL1A_SCL_LOW();
+ 114   2              return 0;
+ 115   2          }
+ 116   1      
+ 117   1          DL1A_SCL_LOW();
+ 118   1        dl1a_simiic_delay();
+ 119   1          return 1;
+ 120   1      }
+ 121          
+ 122          //字节发送程序
+ 123          //发送c(可以是数据也可是地址)，送完后接收从应答
+ 124          //不考虑从应答位
+ 125          //内部使用，用户无需调用
+ 126          static void dl1a_send_ch(uint8 c)
+ 127          {
+ 128   1        uint8 i = 8;
+ 129   1          while(i--)
+ 130   1          {
+ 131   2              if(c & 0x80)  DL1A_SDA_HIGH();//SDA 输出数据
+ 132   2              else      DL1A_SDA_LOW();
+ 133   2              c <<= 1;
+ 134   2              dl1a_simiic_delay();
+ 135   2              DL1A_SCL_HIGH();                //SCL 拉高，采集信号
+ 136   2              dl1a_simiic_delay();
+ 137   2              DL1A_SCL_LOW();                //SCL 时钟线拉低
+ 138   2          }
+ 139   1        dl1a_sccb_waitack();
+ 140   1      }
+ 141          
+ 142          
+ 143          //字节接收程序
+ 144          //接收器件传来的数据，此程序应配合|主应答函数|使用
+ 145          //内部使用，用户无需调用
+ 146          static uint8 dl1a_read_ch(uint8 ack_x)
+ 147          {
+ 148   1          uint8 i;
+ 149   1          uint8 c;
+ 150   1          c=0;
+ 151   1          DL1A_SCL_LOW();
+ 152   1          dl1a_simiic_delay();
+ 153   1          DL1A_SDA_HIGH();             
+ 154   1      
+ 155   1          for(i=0;i<8;i++)
+ 156   1          {
+ 157   2              dl1a_simiic_delay();
+ 158   2              DL1A_SCL_LOW();         //置时钟线为低，准备接收数据位
+ 159   2              dl1a_simiic_delay();
+ 160   2              DL1A_SCL_HIGH();         //置时钟线为高，使数据线上数据有效
+ 161   2              dl1a_simiic_delay();
+ 162   2              c<<=1;
+ 163   2              if(GET_DL1A_SDA) 
+ 164   2              {
+ 165   3                  c+=1;   //读数据位，将接收的数据存c
+ 166   3              }
+ 167   2          }
+ 168   1      
+ 169   1        DL1A_SCL_LOW();
+ 170   1        dl1a_simiic_delay();
+ 171   1        dl1a_simiic_sendack(ack_x);
+ 172   1        
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 4   
+
+ 173   1          return c;
+ 174   1      }
+ 175          
+ 176          
+ 177          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 178          //  @brief      模拟IIC写数据到设备寄存器函数
+ 179          //  @param      dev_add     设备地址(低七位地址)
+ 180          //  @param      reg       寄存器地址
+ 181          //  @param      dat       写入的数据
+ 182          //  @return     void            
+ 183          //  @since      v1.0
+ 184          //  Sample usage:       
+ 185          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 186          static void dl1a_simiic_write_dats(uint8 dev_add, uint8 *dat, uint32 len)
+ 187          {
+ 188   1        dl1a_simiic_start();
+ 189   1          dl1a_send_ch( (dev_add<<1) | 0x00);   //发送器件地址加写位
+ 190   1        while(len--)
+ 191   1        {
+ 192   2          dl1a_send_ch( *dat++ );            //发送需要写入的数据
+ 193   2        }
+ 194   1      
+ 195   1        
+ 196   1        dl1a_simiic_stop();
+ 197   1      }
+ 198          
+ 199          
+ 200          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 201          //  @brief      模拟IIC写数据到设备寄存器函数
+ 202          //  @param      dev_add     设备地址(低七位地址)
+ 203          //  @param      reg       寄存器地址
+ 204          //  @param      dat       写入的数据
+ 205          //  @return     void            
+ 206          //  @since      v1.0
+ 207          //  Sample usage:       
+ 208          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 209          static void dl1a_simiic_write_reg(uint8 dev_add, uint8 reg, uint8 dat)
+ 210          {
+ 211   1        dl1a_simiic_start();
+ 212   1          dl1a_send_ch( (dev_add<<1) | 0x00);   //发送器件地址加写位
+ 213   1        dl1a_send_ch( reg );           //发送从机寄存器地址
+ 214   1        dl1a_send_ch( dat );           //发送需要写入的数据
+ 215   1        dl1a_simiic_stop();
+ 216   1      }
+ 217          
+ 218          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 219          //  @brief      模拟IIC从设备寄存器读取数据
+ 220          //  @param      dev_add     设备地址(低七位地址)
+ 221          //  @param      reg       寄存器地址
+ 222          //  @param      type      选择通信方式是IIC  还是 SCCB
+ 223          //  @return     uint8     返回寄存器的数据      
+ 224          //  @since      v1.0
+ 225          //  Sample usage:       
+ 226          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 227          static uint8 dl1a_simiic_read_reg(uint8 dev_add, uint8 reg)
+ 228          {
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 5   
+
+ 229   1        uint8 dat;
+ 230   1        dl1a_simiic_start();
+ 231   1          dl1a_send_ch( (dev_add<<1) | 0x00);  //发送器件地址加写位
+ 232   1        dl1a_send_ch( reg );          //发送从机寄存器地址
+ 233   1      
+ 234   1        
+ 235   1        dl1a_simiic_start();
+ 236   1        dl1a_send_ch( (dev_add<<1) | 0x01);  //发送器件地址加读位
+ 237   1        dat = dl1a_read_ch(no_ack);           //读取数据
+ 238   1        dl1a_simiic_stop();
+ 239   1        
+ 240   1        return dat;
+ 241   1      }
+ 242          
+ 243          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 244          //  @brief      模拟IIC读取多字节数据
+ 245          //  @param      dev_add     设备地址(低七位地址)
+ 246          //  @param      reg       寄存器地址
+ 247          //  @param      dat_add     数据保存的地址指针
+ 248          //  @param      num       读取字节数量
+ 249          //  @param      type      选择通信方式是IIC  还是 SCCB
+ 250          //  @return     uint8     返回寄存器的数据      
+ 251          //  @since      v1.0
+ 252          //  Sample usage:       
+ 253          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 254          static void dl1a_simiic_read_regs(uint8 dev_add, uint8 reg, uint8 *dat_add, uint32 num)
+ 255          {
+ 256   1        dl1a_simiic_start();
+ 257   1          dl1a_send_ch( (dev_add<<1) | 0x00);  //发送器件地址加写位
+ 258   1        dl1a_send_ch( reg );          //发送从机寄存器地址
+ 259   1      
+ 260   1        
+ 261   1        dl1a_simiic_start();
+ 262   1        dl1a_send_ch( (dev_add<<1) | 0x01);  //发送器件地址加读位
+ 263   1          while(--num)
+ 264   1          {
+ 265   2              *dat_add = dl1a_read_ch(ack); //读取数据
+ 266   2              dat_add++;
+ 267   2          }
+ 268   1          *dat_add = dl1a_read_ch(no_ack); //读取数据
+ 269   1        dl1a_simiic_stop();
+ 270   1      }
+ 271          
+ 272          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 273          //  @brief      模拟IIC读取多字节数据
+ 274          //  @param      dev_add     设备地址(低七位地址)
+ 275          //  @param      reg       寄存器地址
+ 276          //  @param      dat_add     数据保存的地址指针
+ 277          //  @param      num       读取字节数量
+ 278          //  @param      type      选择通信方式是IIC  还是 SCCB
+ 279          //  @return     uint8     返回寄存器的数据      
+ 280          //  @since      v1.0
+ 281          //  Sample usage:       
+ 282          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 283          static void dl1a_simiic_read_regs_1(uint8 dev_add, uint8 reg, uint8 *dat_add, uint32 num)
+ 284          {
+ 285   1        dl1a_simiic_start();
+ 286   1          dl1a_send_ch( (dev_add<<1) | 0x00);  //发送器件地址加写位
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 6   
+
+ 287   1        dl1a_send_ch( reg );          //发送从机寄存器地址
+ 288   1      
+ 289   1        
+ 290   1        dl1a_simiic_start();
+ 291   1        dl1a_send_ch( (dev_add<<1) | 0x01);  //发送器件地址加读位
+ 292   1          while(--num)
+ 293   1          {
+ 294   2              *dat_add = dl1a_read_ch(ack); //读取数据
+ 295   2              dat_add++;
+ 296   2          }
+ 297   1          *dat_add = dl1a_read_ch(no_ack); //读取数据
+ 298   1        dl1a_simiic_stop();
+ 299   1      }
+ 300          
+ 301          
+ 302          #define dl1a_write_array(dat, len)          (dl1a_simiic_write_dats(DL1A_DEV_ADDR, (dat), (len)))
+ 303          #define dl1a_write_register(reg, dat)       (dl1a_simiic_write_reg(DL1A_DEV_ADDR, (reg), (dat)))
+ 304          #define dl1a_read_register(reg)             (dl1a_simiic_read_reg (DL1A_DEV_ADDR, (reg)))
+ 305          #define dl1a_read_registers(reg, dat, len)  (dl1a_simiic_read_regs(DL1A_DEV_ADDR, (reg), (dat), (len)))
+ 306          #define dl1a_read_registers_1(reg, dat, len)  (dl1a_simiic_read_regs_1(DL1A_DEV_ADDR, (reg), (dat), (len))
+             -)
+ 307          
+ 308          // 这个速率表示从目标反射并被设备检测到的信号的振幅
+ 309          // 设置此限制可以确定传感器报告有效读数所需的最小测量值
+ 310          // 设置一个较低的限制可以增加传感器的测量范围
+ 311          // 但似乎也增加了 <由于来自目标以外的物体的不需要的反射导致> 得到不准确读
+             -数的可能性
+ 312          // 默认为 0.25 MCPS 可预设范围为 0 - 511.99
+ 313          #define DL1A_DEFAULT_RATE_LIMIT  (0.25)
+ 314          
+ 315          // 从寄存器数据解码 PCLKs 中 VCSEL (vertical cavity surface emitting laser) 的脉宽周期
+ 316          #define decode_vcsel_period(reg_val)            (((reg_val) + 1) << 1)
+ 317          
+ 318          // 从 PCLK 中的 VCSEL 周期计算宏周期 (以 *纳秒为单位)
+ 319          // PLL_period_ps = 1655
+ 320          // macro_period_vclks = 2304
+ 321          #define calc_macro_period(vcsel_period_pclks)   ((((uint32)2304 * (vcsel_period_pclks) * 1655) + 500) / 10
+             -00)
+ 322          
+ 323          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 324          // 函数简介     获取设备 SPAD 信息
+ 325          // 参数说明     index           索引
+ 326          // 参数说明     type            类型值
+ 327          // 返回参数     uint8           是否成功 0-成功 1-失败
+ 328          // 使用示例     dl1a_get_spad_info(index, type_is_aperture);
+ 329          // 备注信息     
+ 330          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 331          static uint8 dl1a_get_spad_info (uint8 *index, uint8 *type_is_aperture)
+ 332          {
+ 333   1          uint8 tmp = 0;
+ 334   1          uint8 return_state = 0;
+ 335   1          volatile uint16 loop_count = 0;
+ 336   1      
+ 337   1          do
+ 338   1          {
+ 339   2              dl1a_write_register(0x80, 0x01);
+ 340   2              dl1a_write_register(0xFF, 0x01);
+ 341   2              dl1a_write_register(0x00, 0x00);
+ 342   2      
+ 343   2              dl1a_write_register(0xFF, 0x06);
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 7   
+
+ 344   2              dl1a_read_registers(0x83, &tmp, 1);
+ 345   2              dl1a_write_register(0x83, tmp | 0x04);
+ 346   2              dl1a_write_register(0xFF, 0x07);
+ 347   2              dl1a_write_register(0x81, 0x01);
+ 348   2      
+ 349   2              dl1a_write_register(0x80, 0x01);
+ 350   2      
+ 351   2              dl1a_write_register(0x94, 0x6b);
+ 352   2              dl1a_write_register(0x83, 0x00);
+ 353   2      
+ 354   2              tmp = 0x00;
+ 355   2              while(tmp != 0x10)
+ 356   2              {
+ 357   3                  dl1a_read_registers(0x83, &tmp, 1);
+ 358   3                  loop_count++;
+ 359   3                  if(loop_count == DL1A_TIMEOUT_COUNT)
+ 360   3                  {
+ 361   4                      return_state = 1;
+ 362   4                      break;
+ 363   4                  }
+ 364   3              }
+ 365   2          
+ 366   2              if(return_state)
+ 367   2              {
+ 368   3                  break;
+ 369   3              }
+ 370   2              dl1a_write_register(0x83, 0x01);
+ 371   2              dl1a_read_registers(0x92, &tmp, 1);
+ 372   2      
+ 373   2              *index = tmp & 0x7f;
+ 374   2              *type_is_aperture = (tmp >> 7) & 0x01;
+ 375   2      
+ 376   2              dl1a_write_register(0x81, 0x00);
+ 377   2              dl1a_write_register(0xFF, 0x06);
+ 378   2              dl1a_read_registers(0x83, &tmp, 1);
+ 379   2              dl1a_write_register(0x83, tmp);
+ 380   2              dl1a_write_register(0xFF, 0x01);
+ 381   2              dl1a_write_register(0x00, 0x01);
+ 382   2      
+ 383   2              dl1a_write_register(0xFF, 0x00);
+ 384   2              dl1a_write_register(0x80, 0x00);
+ 385   2          }while(0);
+ 386   1      
+ 387   1          return return_state;
+ 388   1      }
+ 389          
+ 390          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 391          // 函数简介     将超时数值从 MCLKs 转换到对应的 ms
+ 392          // 参数说明     timeout_period_mclks    超时周期 MCLKs
+ 393          // 参数说明     vcsel_period_pclks      PCLK 值
+ 394          // 返回参数     uint32                  返回超时数值
+ 395          // 使用示例     dl1a_timeout_mclks_to_microseconds(timeout_period_mclks, vcsel_period_pclks);
+ 396          // 备注信息     将序列步骤超时从具有给定 VCSEL 周期的 MCLK (以 PCLK 为单位)转换�
+             -�微秒
+ 397          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 398          static uint32 dl1a_timeout_mclks_to_microseconds (uint16 timeout_period_mclks, uint8 vcsel_period_pclks)
+ 399          {
+ 400   1          uint32 macro_period_ns = calc_macro_period(vcsel_period_pclks);
+ 401   1      
+ 402   1          return ((timeout_period_mclks * macro_period_ns) + (macro_period_ns / 2)) / 1000;
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 8   
+
+ 403   1      }
+ 404          
+ 405          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 406          // 函数简介     将超时数值从 ms 转换到对应的 MCLKs
+ 407          // 参数说明     timeout_period_us   超时周期 微秒单位
+ 408          // 参数说明     vcsel_period_pclks  PCLK 值
+ 409          // 返回参数     uint32              返回超时数值
+ 410          // 使用示例     dl1a_timeout_microseconds_to_mclks(timeout_period_us, vcsel_period_pclks);
+ 411          // 备注信息     将序列步骤超时从微秒转换为具有给定 VCSEL 周期的 MCLK (以 PCLK 为
+             -单位)
+ 412          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 413          static uint32 dl1a_timeout_microseconds_to_mclks (uint32 timeout_period_us, uint8 vcsel_period_pclks)
+ 414          {
+ 415   1          uint32 macro_period_ns = calc_macro_period(vcsel_period_pclks);
+ 416   1      
+ 417   1          return (((timeout_period_us * 1000) + (macro_period_ns / 2)) / macro_period_ns);
+ 418   1      }
+ 419          
+ 420          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 421          // 函数简介     对超时数值进行解码
+ 422          // 参数说明     reg_val         超时时长 寄存器值
+ 423          // 返回参数     uint16          返回超时数值
+ 424          // 使用示例     dl1a_decode_timeout(reg_val);
+ 425          // 备注信息     从寄存器值解码 MCLK 中的序列步骤超时   
+ 426          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 427          static uint16 dl1a_decode_timeout (uint16 reg_val)
+ 428          {
+ 429   1        // 格式: (LSByte * 2 ^ MSByte) + 1
+ 430   1          return  (uint16)((reg_val & 0x00FF) <<
+ 431   1                  (uint16)((reg_val & 0xFF00) >> 8)) + 1;
+ 432   1      }
+ 433          
+ 434          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 435          // 函数简介     对超时数值进行编码
+ 436          // 参数说明     timeout_mclks   超时时长 -MCLKs 值
+ 437          // 返回参数     uint16          返回编码值
+ 438          // 使用示例     dl1a_encode_timeout(timeout_mclks);
+ 439          // 备注信息     在 MCLK 中对超时的序列步骤超时寄存器值进行编码
+ 440          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 441          static uint16 dl1a_encode_timeout (uint16 timeout_mclks)
+ 442          {
+ 443   1          uint32 ls_byte = 0;
+ 444   1          uint16 ms_byte = 0;
+ 445   1          uint16 return_data = 0;
+ 446   1      
+ 447   1          if (timeout_mclks > 0)
+ 448   1          {
+ 449   2              // 格式: (LSByte * 2 ^ MSByte) + 1
+ 450   2              ls_byte = timeout_mclks - 1;
+ 451   2              while ((ls_byte & 0xFFFFFF00) > 0)
+ 452   2              {
+ 453   3                  ls_byte >>= 1;
+ 454   3                  ms_byte++;
+ 455   3              }
+ 456   2              return_data = (ms_byte << 8) | (ls_byte & 0xFF);
+ 457   2          }
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 9   
+
+ 458   1          return return_data;
+ 459   1      }
+ 460          
+ 461          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 462          // 函数简介     获取序列步骤使能设置
+ 463          // 参数说明     enables         序列使能步骤结构体
+ 464          // 返回参数     void
+ 465          // 使用示例     dl1a_get_sequence_step_enables(enables);
+ 466          // 备注信息     
+ 467          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 468          static void dl1a_get_sequence_step_enables(dl1a_sequence_enables_step_struct *enables)
+ 469          {
+ 470   1          uint8 sequence_config = 0;
+ 471   1          dl1a_read_registers(DL1A_SYSTEM_SEQUENCE_CONFIG, &sequence_config, 1);
+ 472   1      
+ 473   1          enables->tcc          = (sequence_config >> 4) & 0x1;
+ 474   1          enables->dss          = (sequence_config >> 3) & 0x1;
+ 475   1          enables->msrc         = (sequence_config >> 2) & 0x1;
+ 476   1          enables->pre_range    = (sequence_config >> 6) & 0x1;
+ 477   1          enables->final_range  = (sequence_config >> 7) & 0x1;
+ 478   1      }
+ 479          
+ 480          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 481          // 函数简介     获取脉冲周期
+ 482          // 参数说明     type            预量程类型
+ 483          // 返回参数     uint8           返回的周期值
+ 484          // 使用示例     dl1a_get_vcsel_pulse_period(DL1A_VCSEL_PERIOD_PER_RANGE);
+ 485          // 备注信息     在 PCLKs 中获取给定周期类型的 VCSEL 脉冲周期
+ 486          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 487          static uint8 dl1a_get_vcsel_pulse_period (dl1a_vcsel_period_type_enum type)
+ 488          {
+ 489   1          uint8 data_buffer = 0;
+ 490   1          if (type == DL1A_VCSEL_PERIOD_PER_RANGE)
+ 491   1          {
+ 492   2              dl1a_read_registers(DL1A_PRE_RANGE_CONFIG_VCSEL_PERIOD, &data_buffer, 1);
+ 493   2              data_buffer = decode_vcsel_period(data_buffer);
+ 494   2          }
+ 495   1          else if (type == DL1A_VCSEL_PERIOD_FINAL_RANGE)
+ 496   1          {
+ 497   2              dl1a_read_registers(DL1A_FINAL_RANGE_CONFIG_VCSEL_PERIOD, &data_buffer, 1);
+ 498   2              data_buffer = decode_vcsel_period(data_buffer);
+ 499   2          }
+ 500   1          else
+ 501   1          {
+ 502   2              data_buffer = 255;
+ 503   2          }
+ 504   1          return data_buffer;
+ 505   1      }
+ 506          
+ 507          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 508          // 函数简介     获取序列步骤超时设置
+ 509          // 参数说明     enables         序列使能步骤结构体
+ 510          // 参数说明     timeouts        序列超时步骤结构体
+ 511          // 返回参数     void
+ 512          // 使用示例     dl1a_get_sequence_step_timeouts(enables, timeouts);
+ 513          // 备注信息     获取所有超时而不仅仅是请求的超时 并且还存储中间值
+ 514          //--------------------------------------------------------------------------------------------------------
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 10  
+
+             ------------
+ 515          static void dl1a_get_sequence_step_timeouts (dl1a_sequence_enables_step_struct const *enables, dl1a_sequen
+             -ce_timeout_step_struct *timeouts)
+ 516          {
+ 517   1          uint8 reg_buffer[2];
+ 518   1          uint16 reg16_buffer = 0;
+ 519   1      
+ 520   1          timeouts->pre_range_vcsel_period_pclks = dl1a_get_vcsel_pulse_period(DL1A_VCSEL_PERIOD_PER_RANGE);
+ 521   1      
+ 522   1          dl1a_read_registers(DL1A_MSRC_CONFIG_TIMEOUT_MACROP, reg_buffer, 1);
+ 523   1          timeouts->msrc_dss_tcc_mclks = reg_buffer[0] + 1;
+ 524   1          timeouts->msrc_dss_tcc_us = dl1a_timeout_mclks_to_microseconds(timeouts->msrc_dss_tcc_mclks, (uint8)ti
+             -meouts->pre_range_vcsel_period_pclks);
+ 525   1      
+ 526   1          dl1a_read_registers(DL1A_PRE_RANGE_CONFIG_TIMEOUT_MACROP_HI, reg_buffer, 2);
+ 527   1          reg16_buffer = ((uint16) reg_buffer[0] << 8) | reg_buffer[1];
+ 528   1          timeouts->pre_range_mclks = dl1a_decode_timeout(reg16_buffer);
+ 529   1          timeouts->pre_range_us = dl1a_timeout_mclks_to_microseconds(timeouts->pre_range_mclks, (uint8)timeouts
+             -->pre_range_vcsel_period_pclks);
+ 530   1      
+ 531   1          timeouts->final_range_vcsel_period_pclks = dl1a_get_vcsel_pulse_period(DL1A_VCSEL_PERIOD_FINAL_RANGE);
+ 532   1      
+ 533   1          dl1a_read_registers(DL1A_FINAL_RANGE_CONFIG_TIMEOUT_MACROP_HI, reg_buffer, 2);
+ 534   1          reg16_buffer = ((uint16) reg_buffer[0] << 8) | reg_buffer[1];
+ 535   1          timeouts->final_range_mclks = dl1a_decode_timeout(reg16_buffer);
+ 536   1      
+ 537   1          if (enables->pre_range)
+ 538   1          {
+ 539   2              timeouts->final_range_mclks -= timeouts->pre_range_mclks;
+ 540   2          }
+ 541   1      
+ 542   1          timeouts->final_range_us = dl1a_timeout_mclks_to_microseconds(timeouts->final_range_mclks, (uint8)time
+             -outs->final_range_vcsel_period_pclks);
+ 543   1      }
+ 544          
+ 545          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 546          // 函数简介     执行单次参考校准
+ 547          // 参数说明     vhv_init_byte   预设校准值
+ 548          // 返回参数     uint8           操作是否成功 0-成功 1-失败
+ 549          // 使用示例     dl1a_get_vcsel_pulse_period(DL1A_VCSEL_PERIOD_PER_RANGE);
+ 550          // 备注信息     在 PCLKs 中获取给定周期类型的 VCSEL 脉冲周期
+ 551          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 552          static uint8 dl1a_perform_single_ref_calibration (uint8 vhv_init_byte)
+ 553          {
+ 554   1          uint8 return_state = 0;
+ 555   1          uint8 data_buffer = 0;
+ 556   1          volatile uint16 loop_count = 0;
+ 557   1          do
+ 558   1          {
+ 559   2              dl1a_write_register(DL1A_SYSRANGE_START, 0x01 | vhv_init_byte);
+ 560   2              dl1a_read_registers(DL1A_MSRC_CONFIG_TIMEOUT_MACROP, &data_buffer, 1);
+ 561   2              while ((data_buffer & 0x07) == 0)
+ 562   2              {
+ 563   3                  if (loop_count > 0x8fe0)
+ 564   3                  {
+ 565   4                      return_state = 1;
+ 566   4                      break;
+ 567   4                  }
+ 568   3                  if (loop_count++ % 0x10 == 0)
+ 569   3                  {
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 11  
+
+ 570   4                      dl1a_read_registers(DL1A_MSRC_CONFIG_TIMEOUT_MACROP, &data_buffer, 1);
+ 571   4                  }
+ 572   3              }
+ 573   2              if(return_state)
+ 574   2              {
+ 575   3                  break;
+ 576   3              }
+ 577   2              dl1a_write_register(DL1A_SYSTEM_INTERRUPT_CLEAR, 0x01);
+ 578   2              dl1a_write_register(DL1A_SYSRANGE_START, 0x00);
+ 579   2          }while(0);
+ 580   1      
+ 581   1          return return_state;
+ 582   1      }
+ 583          
+ 584          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 585          // 函数简介     设置测量定时预算 (以微秒为单位)
+ 586          // 参数说明     budget_us       设定的测量允许的时间
+ 587          // 返回参数     uint8           操作结果 0-成功 1-失败
+ 588          // 使用示例     dl1a_set_measurement_timing_budget(measurement_timing_budget_us);
+ 589          // 备注信息     这是一次测量允许的时间
+ 590          //              即在测距序列的子步骤之间分配时间预算
+ 591          //              更长的时间预算允许更精确的测量
+ 592          //              增加一个N倍的预算可以减少一个sqrt(N)倍的范围测量标准偏差
+ 593          //              默认为33毫秒 最小值为20 ms
+ 594          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 595          static uint8 dl1a_set_measurement_timing_budget (uint32 budget_us)
+ 596          {
+ 597   1          uint8 return_state = 0;
+ 598   1          uint8 data_buffer[3];
+ 599   1          uint16 dat = 0;
+ 600   1        uint32 used_budget_us;
+ 601   1        uint32 final_range_timeout_us;
+ 602   1        uint16 final_range_timeout_mclks;
+ 603   1        
+ 604   1          dl1a_sequence_enables_step_struct enables;
+ 605   1          dl1a_sequence_timeout_step_struct timeouts;
+ 606   1      
+ 607   1          do
+ 608   1          {
+ 609   2              if (budget_us < DL1A_MIN_TIMING_BUDGET)
+ 610   2              {
+ 611   3                  return_state = 1;
+ 612   3                  break;
+ 613   3              }
+ 614   2      
+ 615   2              used_budget_us = DL1A_SET_START_OVERHEAD + DL1A_END_OVERHEAD;
+ 616   2              dl1a_get_sequence_step_enables(&enables);
+ 617   2              dl1a_get_sequence_step_timeouts(&enables, &timeouts);
+ 618   2      
+ 619   2              if (enables.tcc)
+ 620   2              {
+ 621   3                  used_budget_us += (timeouts.msrc_dss_tcc_us + DL1A_TCC_OVERHEAD);
+ 622   3              }
+ 623   2      
+ 624   2              if (enables.dss)
+ 625   2              {
+ 626   3                  used_budget_us += 2 * (timeouts.msrc_dss_tcc_us + DL1A_DSS_OVERHEAD);
+ 627   3              }
+ 628   2              else if (enables.msrc)
+ 629   2              {
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 12  
+
+ 630   3                  used_budget_us += (timeouts.msrc_dss_tcc_us + DL1A_MSRC_OVERHEAD);
+ 631   3              }
+ 632   2      
+ 633   2              if (enables.pre_range)
+ 634   2              {
+ 635   3                  used_budget_us += (timeouts.pre_range_us + DL1A_PRERANGE_OVERHEAD);
+ 636   3              }
+ 637   2      
+ 638   2              if (enables.final_range)
+ 639   2              {
+ 640   3                  // 请注意 最终范围超时由计时预算和序列中所有其他超时的总和决定
+ 641   3                  // 如果没有空间用于最终范围超时 则将设置错误
+ 642   3                  // 否则 剩余时间将应用于最终范围
+ 643   3                  used_budget_us += DL1A_FINALlRANGE_OVERHEAD;
+ 644   3                  if (used_budget_us > budget_us)
+ 645   3                  {
+ 646   4                      // 请求的超时太大
+ 647   4                      return_state = 1;
+ 648   4                      break;
+ 649   4                  }
+ 650   3      
+ 651   3                  // 对于最终超时范围 必须添加预量程范围超时
+ 652   3                  // 为此 最终超时和预量程超时必须以宏周期 MClks 表示
+ 653   3                  // 因为它们具有不同的 VCSEL 周期
+ 654   3                  final_range_timeout_us = budget_us - used_budget_us;
+ 655   3                  final_range_timeout_mclks =
+ 656   3                  dl1a_timeout_microseconds_to_mclks(final_range_timeout_us,
+ 657   3                           (uint8)timeouts.final_range_vcsel_period_pclks);
+ 658   3      
+ 659   3                  if (enables.pre_range)
+ 660   3                  {
+ 661   4                      final_range_timeout_mclks += timeouts.pre_range_mclks;
+ 662   4                  }
+ 663   3      
+ 664   3                  dat = dl1a_encode_timeout(final_range_timeout_mclks);
+ 665   3                  data_buffer[0] = DL1A_FINAL_RANGE_CONFIG_TIMEOUT_MACROP_HI;
+ 666   3                  data_buffer[1] = ((dat >> 8) & 0xFF);
+ 667   3                  data_buffer[2] = (dat & 0xFF);
+ 668   3                  dl1a_write_array(data_buffer, 3);
+ 669   3              }
+ 670   2          }while(0);
+ 671   1          return return_state;
+ 672   1      }
+ 673          
+ 674          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 675          // 函数简介     获取测量定时预算 (以微秒为单位)
+ 676          // 参数说明     void
+ 677          // 返回参数     uint32          已设定的测量允许的时间
+ 678          // 使用示例     dl1a_get_measurement_timing_budget();
+ 679          // 备注信息     
+ 680          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 681          static uint32 dl1a_get_measurement_timing_budget (void)
+ 682          {
+ 683   1          dl1a_sequence_enables_step_struct enables;
+ 684   1          dl1a_sequence_timeout_step_struct timeouts;
+ 685   1      
+ 686   1          // 开始和结束开销时间始终存在
+ 687   1          uint32 budget_us = DL1A_GET_START_OVERHEAD + DL1A_END_OVERHEAD;
+ 688   1      
+ 689   1          dl1a_get_sequence_step_enables(&enables);
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 13  
+
+ 690   1          dl1a_get_sequence_step_timeouts(&enables, &timeouts);
+ 691   1      
+ 692   1          if (enables.tcc)
+ 693   1          {
+ 694   2              budget_us += (timeouts.msrc_dss_tcc_us + DL1A_TCC_OVERHEAD);
+ 695   2          }
+ 696   1      
+ 697   1          if (enables.dss)
+ 698   1          {
+ 699   2              budget_us += 2 * (timeouts.msrc_dss_tcc_us + DL1A_DSS_OVERHEAD);
+ 700   2          }
+ 701   1          else if (enables.msrc)
+ 702   1          {
+ 703   2              budget_us += (timeouts.msrc_dss_tcc_us + DL1A_MSRC_OVERHEAD);
+ 704   2          }
+ 705   1      
+ 706   1          if (enables.pre_range)
+ 707   1          {
+ 708   2              budget_us += (timeouts.pre_range_us + DL1A_PRERANGE_OVERHEAD);
+ 709   2          }
+ 710   1      
+ 711   1          if (enables.final_range)
+ 712   1          {
+ 713   2              budget_us += (timeouts.final_range_us + DL1A_FINALlRANGE_OVERHEAD);
+ 714   2          }
+ 715   1      
+ 716   1          return budget_us;
+ 717   1      }
+ 718          
+ 719          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 720          // 函数简介     设置返回信号速率限制 该值单位为 MCPS (百万次每秒)
+ 721          // 参数说明     limit_mcps      设置的最小速率
+ 722          // 返回参数     void
+ 723          // 使用示例     dl1a_set_signal_rate_limit(0.25);
+ 724          // 备注信息     这个速率表示从目标反射并被设备检测到的信号的振幅
+ 725          //              设置此限制可以确定传感器报告有效读数所需的最小测量值
+ 726          //              设置一个较低的限制可以增加传感器的测量范围
+ 727          //              但似乎也增加了 <由于来自目标以外的物体的不需要的反射导致> 得�
+             -�不准确读数的可能性
+ 728          //              默认为 0.25 MCPS 可预设范围为 0 - 511.99
+ 729          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 730          static void dl1a_set_signal_rate_limit (float limit_mcps)
+ 731          {
+ 732   1        uint8 data_buffer[3];
+ 733   1          uint16 limit_mcps_16bit = (limit_mcps * (1 << 7));
+ 734   1          //zf_assert(limit_mcps >= 0 || limit_mcps <= 511.99);
+ 735   1      
+ 736   1      
+ 737   1          data_buffer[0] = DL1A_FINAL_RANGE_CONFIG_MIN_COUNT_RATE_RTN_LIMIT;
+ 738   1          data_buffer[1] = ((limit_mcps_16bit >> 8) & 0xFF);
+ 739   1          data_buffer[2] = (limit_mcps_16bit & 0xFF);
+ 740   1      
+ 741   1          dl1a_write_array(data_buffer, 3);
+ 742   1      }
+ 743          
+ 744          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 745          // 函数简介     返回以毫米为单位的范围读数
+ 746          // 参数说明     void
+ 747          // 返回参数     uint8           0-数据无效 1-数据有效
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 14  
+
+ 748          // 使用示例     dl1a_get_distance();
+ 749          // 备注信息     在开始单次射程测量后也调用此函数
+ 750          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 751          void dl1a_get_distance (void)
+ 752          {
+ 753   1          uint8 reg_databuffer[3];
+ 754   1      
+ 755   1          dl1a_read_registers_1(DL1A_RESULT_INTERRUPT_STATUS, reg_databuffer, 1);
+ 756   1          if((reg_databuffer[0] & 0x07) == 0)
+ 757   1          {
+ 758   2              dl1a_finsh_flag = 0;
+ 759   2          }
+ 760   1          else
+ 761   1          {
+ 762   2              // 假设线性度校正增益为默认值 1000 且未启用分数范围
+ 763   2              dl1a_read_registers_1(DL1A_RESULT_RANGE_STATUS + 10, reg_databuffer, 2);
+ 764   2              dl1a_distance_mm = ((uint16)reg_databuffer[0] << 8);
+ 765   2              dl1a_distance_mm |= reg_databuffer[1];
+ 766   2      
+ 767   2              dl1a_write_register(DL1A_SYSTEM_INTERRUPT_CLEAR, 0x01);
+ 768   2              dl1a_finsh_flag = 1;
+ 769   2          }
+ 770   1      }
+ 771          
+ 772          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 773          // 函数简介     初始化 DL1A
+ 774          // 参数说明     void
+ 775          // 返回参数     uint8           1-初始化失败 0-初始化成功
+ 776          // 使用示例     dl1a_init();
+ 777          // 备注信息     
+ 778          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 779          uint8 dl1a_init (void)
+ 780          {
+ 781   1          uint32 measurement_timing_budget_us = 0;
+ 782   1          uint8 stop_variable = 0;
+ 783   1          uint8 return_state = 0;
+ 784   1          uint8 reg_data_buffer = 0;
+ 785   1          uint8 ref_spad_map[6];
+ 786   1          uint8 data_buffer[7];
+ 787   1        uint8 i = 0;
+ 788   1        
+ 789   1          memset(ref_spad_map, 0, 6);
+ 790   1          memset(data_buffer, 0, 7);
+ 791   1      
+ 792   1      
+ 793   1      
+ 794   1          do
+ 795   1          {
+ 796   2              delay_ms(100);
+ 797   2              DL1A_XSHUT_PIN = 0;
+ 798   2              delay_ms(50);
+ 799   2              DL1A_XSHUT_PIN = 1;
+ 800   2              delay_ms(100);
+ 801   2      
+ 802   2              // -------------------------------- DL1A 启动初始化 --------------------------------
+ 803   2              reg_data_buffer = dl1a_read_register(DL1A_IO_VOLTAGE_CONFIG);         // 传感器默认 IO 为 1.
+             -8V 模式
+ 804   2              dl1a_write_register(DL1A_IO_VOLTAGE_CONFIG, reg_data_buffer | 0x01);  // 配置 IO 为 2.8V 模式
+ 805   2      
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 15  
+
+ 806   2              dl1a_write_register(0x88, 0x00);                                         // 设置为标准 IIC �
+             -�式
+ 807   2      
+ 808   2              dl1a_write_register(0x80, 0x01);
+ 809   2              dl1a_write_register(0xFF, 0x01);
+ 810   2              dl1a_write_register(0x00, 0x00);
+ 811   2      
+ 812   2              dl1a_read_registers(0x91, &stop_variable , 1);
+ 813   2      
+ 814   2              dl1a_write_register(0x00, 0x01);
+ 815   2              dl1a_write_register(0xFF, 0x00);
+ 816   2              dl1a_write_register(0x80, 0x00);
+ 817   2      
+ 818   2              // 禁用 SIGNAL_RATE_MSRC(bit1) 和 SIGNAL_RATE_PRE_RANGE(bit4) 限制检查
+ 819   2              reg_data_buffer = dl1a_read_register(DL1A_MSRC_CONFIG);
+ 820   2              dl1a_write_register(DL1A_MSRC_CONFIG, reg_data_buffer | 0x12);
+ 821   2      
+ 822   2              dl1a_set_signal_rate_limit(DL1A_DEFAULT_RATE_LIMIT);                  // 设置信号速率限制
+ 823   2              dl1a_write_register(DL1A_SYSTEM_SEQUENCE_CONFIG, 0xFF);
+ 824   2              // -------------------------------- DL1A 启动初始化 --------------------------------
+ 825   2      
+ 826   2              // -------------------------------- DL1A 配置初始化 --------------------------------
+ 827   2              if (dl1a_get_spad_info(&data_buffer[0], &data_buffer[1]))
+ 828   2              {
+ 829   3            return_state = 1;
+ 830   3                  // 如果程序在输出了断言信息 并且提示出错位置在这里
+ 831   3                  // 那么就是 dl1a 自检出错并超时退出了
+ 832   3                  // 检查一下接线有没有问题 如果没问题可能就是坏了
+ 833   3      
+ 834   3            printf("dl1a init error.\r\n");
+ 835   3            break;
+ 836   3              }
+ 837   2      
+ 838   2              // 从 GLOBAL_CONFIG_SPAD_ENABLES_REF_[0-6] 获取 SPAD map (RefGoodSpadMap) 数据
+ 839   2              dl1a_read_registers(DL1A_GLOBAL_CONFIG_SPAD_ENABLES_REF_0, ref_spad_map, 6);
+ 840   2      
+ 841   2              dl1a_write_register(0xFF, 0x01);
+ 842   2              dl1a_write_register(DL1A_DYNAMIC_SPAD_REF_EN_START_OFFSET, 0x00);
+ 843   2              dl1a_write_register(DL1A_DYNAMIC_SPAD_NUM_REQUESTED_REF_SPAD, 0x2C);
+ 844   2              dl1a_write_register(0xFF, 0x00);
+ 845   2              dl1a_write_register(DL1A_GLOBAL_CONFIG_REF_EN_START_SELECT, 0xB4);
+ 846   2      
+ 847   2              data_buffer[2] = data_buffer[1] ? 12 : 0; // 12 is the first aperture spad
+ 848   2              for (i = 0; i < 48; i++)
+ 849   2              {
+ 850   3                  if (i < data_buffer[2] || data_buffer[3] == data_buffer[0])
+ 851   3                  {
+ 852   4                      // 此位低于应启用的第一个位
+ 853   4                      // 或者 (eference_spad_count) 位已启用
+ 854   4                      // 因此此位为零
+ 855   4                      ref_spad_map[i / 8] &= ~(1 << (i % 8));
+ 856   4                  }
+ 857   3                  else if ((ref_spad_map[i / 8] >> (i % 8)) & 0x1)
+ 858   3                  {
+ 859   4                      data_buffer[3]++;
+ 860   4                  }
+ 861   3              }
+ 862   2      
+ 863   2              data_buffer[0] = DL1A_GLOBAL_CONFIG_SPAD_ENABLES_REF_0;
+ 864   2              for(i = 1; i < 7; i++)
+ 865   2              {
+ 866   3                  data_buffer[1] = ref_spad_map[i-1];
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 16  
+
+ 867   3              }
+ 868   2              dl1a_write_array(data_buffer, 7);
+ 869   2      
+ 870   2              // 默认转换设置 version 02/11/2015_v36
+ 871   2              dl1a_write_register(0xFF, 0x01);
+ 872   2              dl1a_write_register(0x00, 0x00);
+ 873   2              dl1a_write_register(0xFF, 0x00);
+ 874   2              dl1a_write_register(0x09, 0x00);
+ 875   2              dl1a_write_register(0x10, 0x00);
+ 876   2              dl1a_write_register(0x11, 0x00);
+ 877   2              dl1a_write_register(0x24, 0x01);
+ 878   2              dl1a_write_register(0x25, 0xFF);
+ 879   2              dl1a_write_register(0x75, 0x00);
+ 880   2              dl1a_write_register(0xFF, 0x01);
+ 881   2              dl1a_write_register(0x4E, 0x2C);
+ 882   2              dl1a_write_register(0x48, 0x00);
+ 883   2              dl1a_write_register(0x30, 0x20);
+ 884   2              dl1a_write_register(0xFF, 0x00);
+ 885   2              dl1a_write_register(0x30, 0x09);
+ 886   2              dl1a_write_register(0x54, 0x00);
+ 887   2              dl1a_write_register(0x31, 0x04);
+ 888   2              dl1a_write_register(0x32, 0x03);
+ 889   2              dl1a_write_register(0x40, 0x83);
+ 890   2              dl1a_write_register(0x46, 0x25);
+ 891   2              dl1a_write_register(0x60, 0x00);
+ 892   2              dl1a_write_register(0x27, 0x00);
+ 893   2              dl1a_write_register(0x50, 0x06);
+ 894   2              dl1a_write_register(0x51, 0x00);
+ 895   2              dl1a_write_register(0x52, 0x96);
+ 896   2              dl1a_write_register(0x56, 0x08);
+ 897   2              dl1a_write_register(0x57, 0x30);
+ 898   2              dl1a_write_register(0x61, 0x00);
+ 899   2              dl1a_write_register(0x62, 0x00);
+ 900   2              dl1a_write_register(0x64, 0x00);
+ 901   2              dl1a_write_register(0x65, 0x00);
+ 902   2              dl1a_write_register(0x66, 0xA0);
+ 903   2              dl1a_write_register(0xFF, 0x01);
+ 904   2              dl1a_write_register(0x22, 0x32);
+ 905   2              dl1a_write_register(0x47, 0x14);
+ 906   2              dl1a_write_register(0x49, 0xFF);
+ 907   2              dl1a_write_register(0x4A, 0x00);
+ 908   2              dl1a_write_register(0xFF, 0x00);
+ 909   2              dl1a_write_register(0x7A, 0x0A);
+ 910   2              dl1a_write_register(0x7B, 0x00);
+ 911   2              dl1a_write_register(0x78, 0x21);
+ 912   2              dl1a_write_register(0xFF, 0x01);
+ 913   2              dl1a_write_register(0x23, 0x34);
+ 914   2              dl1a_write_register(0x42, 0x00);
+ 915   2              dl1a_write_register(0x44, 0xFF);
+ 916   2              dl1a_write_register(0x45, 0x26);
+ 917   2              dl1a_write_register(0x46, 0x05);
+ 918   2              dl1a_write_register(0x40, 0x40);
+ 919   2              dl1a_write_register(0x0E, 0x06);
+ 920   2              dl1a_write_register(0x20, 0x1A);
+ 921   2              dl1a_write_register(0x43, 0x40);
+ 922   2              dl1a_write_register(0xFF, 0x00);
+ 923   2              dl1a_write_register(0x34, 0x03);
+ 924   2              dl1a_write_register(0x35, 0x44);
+ 925   2              dl1a_write_register(0xFF, 0x01);
+ 926   2              dl1a_write_register(0x31, 0x04);
+ 927   2              dl1a_write_register(0x4B, 0x09);
+ 928   2              dl1a_write_register(0x4C, 0x05);
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 17  
+
+ 929   2              dl1a_write_register(0x4D, 0x04);
+ 930   2              dl1a_write_register(0xFF, 0x00);
+ 931   2              dl1a_write_register(0x44, 0x00);
+ 932   2              dl1a_write_register(0x45, 0x20);
+ 933   2              dl1a_write_register(0x47, 0x08);
+ 934   2              dl1a_write_register(0x48, 0x28);
+ 935   2              dl1a_write_register(0x67, 0x00);
+ 936   2              dl1a_write_register(0x70, 0x04);
+ 937   2              dl1a_write_register(0x71, 0x01);
+ 938   2              dl1a_write_register(0x72, 0xFE);
+ 939   2              dl1a_write_register(0x76, 0x00);
+ 940   2              dl1a_write_register(0x77, 0x00);
+ 941   2              dl1a_write_register(0xFF, 0x01);
+ 942   2              dl1a_write_register(0x0D, 0x01);
+ 943   2              dl1a_write_register(0xFF, 0x00);
+ 944   2              dl1a_write_register(0x80, 0x01);
+ 945   2              dl1a_write_register(0x01, 0xF8);
+ 946   2              dl1a_write_register(0xFF, 0x01);
+ 947   2              dl1a_write_register(0x8E, 0x01);
+ 948   2              dl1a_write_register(0x00, 0x01);
+ 949   2              dl1a_write_register(0xFF, 0x00);
+ 950   2              dl1a_write_register(0x80, 0x00);
+ 951   2      
+ 952   2              // 将中断配置设置为新样品就绪
+ 953   2              dl1a_write_register(DL1A_SYSTEM_INTERRUPT_GPIO_CONFIG, 0x04);
+ 954   2              reg_data_buffer = dl1a_read_register(DL1A_GPIO_HV_MUX_ACTIVE_HIGH);
+ 955   2              dl1a_write_register(DL1A_GPIO_HV_MUX_ACTIVE_HIGH, reg_data_buffer & ~0x10);
+ 956   2              dl1a_write_register(DL1A_SYSTEM_INTERRUPT_CLEAR, 0x01);
+ 957   2      
+ 958   2              measurement_timing_budget_us  = dl1a_get_measurement_timing_budget();
+ 959   2      
+ 960   2              // 默认情况下禁用 MSRC 和 TCC
+ 961   2              // MSRC = Minimum Signal Rate Check
+ 962   2              // TCC = Target CentreCheck
+ 963   2              dl1a_write_register(DL1A_SYSTEM_SEQUENCE_CONFIG, 0xE8);
+ 964   2              dl1a_set_measurement_timing_budget(measurement_timing_budget_us);    // 重新计算时序预算
+ 965   2              // -------------------------------- DL1A 配置初始化 --------------------------------
+ 966   2      
+ 967   2              dl1a_write_register(DL1A_SYSTEM_SEQUENCE_CONFIG, 0x01);
+ 968   2              if (dl1a_perform_single_ref_calibration(0x40))
+ 969   2              {
+ 970   3                  return_state = 1;
+ 971   3                  break;
+ 972   3              }
+ 973   2              dl1a_write_register(DL1A_SYSTEM_SEQUENCE_CONFIG, 0x02);
+ 974   2              if (dl1a_perform_single_ref_calibration(0x00))
+ 975   2              {
+ 976   3                  return_state = 1;
+ 977   3                  break;
+ 978   3              }
+ 979   2              dl1a_write_register(DL1A_SYSTEM_SEQUENCE_CONFIG, 0xE8);           // 恢复以前的序列配置
+ 980   2      
+ 981   2              delay_ms(100);
+ 982   2      
+ 983   2              dl1a_write_register(0x80, 0x01);
+ 984   2              dl1a_write_register(0xFF, 0x01);
+ 985   2              dl1a_write_register(0x00, 0x00);
+ 986   2              dl1a_write_register(0x91, stop_variable);
+ 987   2              dl1a_write_register(0x00, 0x01);
+ 988   2              dl1a_write_register(0xFF, 0x00);
+ 989   2              dl1a_write_register(0x80, 0x00);
+ 990   2      
+C51 COMPILER V9.57.0.0   SEEKFREE_DL1A                                                     12/09/2026 10:01:55 PAGE 18  
+
+ 991   2              dl1a_write_register(DL1A_SYSRANGE_START, 0x02);
+ 992   2          }while(0);
+ 993   1      
+ 994   1          return return_state;
+ 995   1      }
+ 996          
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =   5945    ----
+   CONSTANT SIZE    =     19    ----
+   XDATA SIZE       =    213    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =   ----    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

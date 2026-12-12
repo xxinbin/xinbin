@@ -1,0 +1,488 @@
+C51 COMPILER V9.57.0.0   SEEKFREE_ABSOLUTE_ENCODER                                         12/09/2026 10:01:53 PAGE 1   
+
+
+C51 COMPILER V9.57.0.0, COMPILATION OF MODULE SEEKFREE_ABSOLUTE_ENCODER
+OBJECT MODULE PLACED IN .\Out_File\SEEKFREE_ABSOLUTE_ENCODER.obj
+COMPILER INVOKED BY: d:\Keil_v5\C51\BIN\C51.EXE ..\..\Libraries\seekfree_peripheral\SEEKFREE_ABSOLUTE_ENCODER.c LARGE OM
+                    -F2 OPTIMIZE(0,SPEED) BROWSE INCDIR(..\..\Libraries\libraries;..\..\Libraries\seekfree_libraries;..\..\Libraries\seekfree
+                    -_peripheral;..\USER\inc;..\USER\src;..\CODE;..\..\Libraries\seekfree_components) DEBUG PRINT(.\Out_File\SEEKFREE_ABSOLUT
+                    -E_ENCODER.lst) TABS(2) OBJECT(.\Out_File\SEEKFREE_ABSOLUTE_ENCODER.obj)
+
+line level    source
+
+   1          /*********************************************************************************************************
+             -************
+   2           * COPYRIGHT NOTICE
+   3           * Copyright (c) 2018,逐飞科技
+   4           * All rights reserved.
+   5           * 技术讨论QQ群：179029047
+   6           *
+   7           * 以下所有内容版权均属逐飞科技所有，未经允许不得用于商业用途，
+   8           * 欢迎各位使用并传播本程序，修改内容时必须保留逐飞科技的版权声明。
+   9           *
+  10           * @file          绝对式编码器
+  11           * @company       成都逐飞科技有限公司
+  12           * @author        逐飞科技(QQ3184284598)
+  13           * @Taobao      https://seekfree.taobao.com/
+  14           * @date          2020-01-13
+  15           * @note    
+  16                    接线定义：
+  17                    ------------------------------------ 
+  18                    模块管脚            单片机管脚
+  19                    SCK             查看SEEKFREE_ABSOLUTE_ENCODER.h文件ABS_ENCODER_SPI_SCK_PIN 宏定义
+  20                    MISO              查看SEEKFREE_ABSOLUTE_ENCODER.h文件ABS_ENCODER_SPI_MISO_PIN宏定义
+  21                    MOSI                查看SEEKFREE_ABSOLUTE_ENCODER.h文件ABS_ENCODER_SPI_MOSI_PIN宏定义
+  22                    CS                  查看SEEKFREE_ABSOLUTE_ENCODER.h文件ABS_ENCODER_SPI_PCS_PIN  宏定义
+  23                    ------------------------------------  
+  24           *********************************************************************************************************
+             -***********/
+  25          
+  26          #include "SEEKFREE_ABSOLUTE_ENCODER.h"
+  27          #include "zf_spi.h"
+  28          #include "zf_delay.h"
+  29          
+  30          
+  31          //-------------------------以下为软件SPI--------------------------//
+  32          //-------------------------以下为软件SPI--------------------------//
+  33          //-------------------------以下为软件SPI--------------------------//
+  34          
+  35          //--------------------------------------------------------------------------------------------------------
+             ------------
+  36          //  @brief      内部使用用户无需关心
+  37          //  @param      NULL              
+  38          //  @return     void
+  39          //  Sample usage:               无需用户调用，用户请使用h文件中的宏定义
+  40          //--------------------------------------------------------------------------------------------------------
+             ------------
+  41          void encoder_delay_us(uint16 x)
+  42          {
+  43   1        delay_us(x);
+  44   1      }
+  45          
+  46          
+  47          //--------------------------------------------------------------------------------------------------------
+             ------------
+C51 COMPILER V9.57.0.0   SEEKFREE_ABSOLUTE_ENCODER                                         12/09/2026 10:01:53 PAGE 2   
+
+  48          //  @brief      通过SPI写一个byte,同时读取一个byte
+  49          //  @param      byte        发送的数据    
+  50          //  @return     uint8       return 返回status状态
+  51          //  @since      v1.0
+  52          //  Sample usage:
+  53          //--------------------------------------------------------------------------------------------------------
+             ------------
+  54          uint8 simspi_wr_byte(uint8 byte)
+  55          {
+  56   1          uint8 i;
+  57   1          for(i=0; i<8; i++)
+  58   1          {
+  59   2              ABS_ENCODER_MOSI(byte & 0x80);
+  60   2              byte <<= 1;
+  61   2              ABS_ENCODER_SCK (0);    
+  62   2            
+  63   2              ABS_ENCODER_SCK (1);
+  64   2          byte |= ABS_ENCODER_MISO;  
+  65   2          } 
+  66   1          return(byte);                                         
+  67   1      }
+  68          
+  69          //--------------------------------------------------------------------------------------------------------
+             ------------
+  70          //  @brief      将val写入cmd对应的寄存器地址,同时返回status字节
+  71          //  @param      cmd         命令字
+  72          //  @param      val         待写入寄存器的数值
+  73          //  @since      v1.0
+  74          //  Sample usage:
+  75          //--------------------------------------------------------------------------------------------------------
+             ------------
+  76          void simspi_w_reg_byte(uint8 cmd, uint8 val)
+  77          {
+  78   1          ABS_ENCODER_CSN (0);
+  79   1          cmd |= ABS_ENCODER_SPI_W;
+  80   1          simspi_wr_byte(cmd);                        
+  81   1          simspi_wr_byte(val);                                
+  82   1          ABS_ENCODER_CSN (1);                                      
+  83   1      }
+  84          
+  85          //--------------------------------------------------------------------------------------------------------
+             ------------
+  86          //  @brief      读取cmd所对应的寄存器地址
+  87          //  @param      cmd         命令字
+  88          //  @param      *val        存储读取的数据地址
+  89          //  @since      v1.0
+  90          //  Sample usage:
+  91          //--------------------------------------------------------------------------------------------------------
+             ------------
+  92          void simspi_r_reg_byte(uint8 cmd, uint8 *val)
+  93          {
+  94   1          ABS_ENCODER_CSN (0);
+  95   1          cmd |= ABS_ENCODER_SPI_R;
+  96   1          simspi_wr_byte(cmd);                                
+  97   1          *val = simspi_wr_byte(0);                             
+  98   1          ABS_ENCODER_CSN (1);                                      
+  99   1      }
+ 100          
+ 101          
+ 102          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 103          //  @brief      写入一个数据到编码器的寄存器
+C51 COMPILER V9.57.0.0   SEEKFREE_ABSOLUTE_ENCODER                                         12/09/2026 10:01:53 PAGE 3   
+
+ 104          //  @param      cmd         寄存器地址
+ 105          //  @param      *val        写入数据的地址
+ 106          //  @return     uint8       0：程序  1：失败
+ 107          //  @since      v1.0
+ 108          //  Sample usage:
+ 109          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 110          uint8 encoder_simspi_w_reg_byte(uint8 cmd, uint8 val)
+ 111          {
+ 112   1        
+ 113   1          uint8 dat;
+ 114   1          ABS_ENCODER_CSN (0);
+ 115   1          cmd |= ABS_ENCODER_SPI_W;
+ 116   1          simspi_wr_byte(cmd);                        
+ 117   1          simspi_wr_byte(val);                                
+ 118   1          ABS_ENCODER_CSN (1);   
+ 119   1          encoder_delay_us(1);
+ 120   1          ABS_ENCODER_CSN (0);
+ 121   1          dat = simspi_wr_byte(0x00);                       
+ 122   1          simspi_wr_byte(0x00);                                 
+ 123   1          ABS_ENCODER_CSN (1);  
+ 124   1          
+ 125   1          if(val != dat)  return 1;   //写入失败
+ 126   1          return 0;                   //写入成功
+ 127   1      }
+ 128          
+ 129          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 130          //  @brief      读取寄存器
+ 131          //  @param      cmd         寄存器地址
+ 132          //  @param      *val        存储读取的数据地址
+ 133          //  @return     void
+ 134          //  @since      v1.0
+ 135          //  Sample usage:
+ 136          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 137          void encoder_simspi_r_reg_byte(uint8 cmd, uint8 *val)
+ 138          {
+ 139   1          ABS_ENCODER_CSN (0);
+ 140   1          cmd |= ABS_ENCODER_SPI_R;
+ 141   1          simspi_wr_byte(cmd);                        
+ 142   1          simspi_wr_byte(0x00);                                 
+ 143   1          ABS_ENCODER_CSN (1);   
+ 144   1        encoder_delay_us(1);
+ 145   1          ABS_ENCODER_CSN (0);
+ 146   1          *val = simspi_wr_byte(0x00);                        
+ 147   1          simspi_wr_byte(0x00);                                 
+ 148   1          ABS_ENCODER_CSN (1);
+ 149   1      }
+ 150          
+ 151          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 152          //  @brief      设置零偏
+ 153          //  @param      zero_position  需要设置的零偏
+ 154          //  @return     void
+ 155          //  @since      v1.0
+ 156          //  Sample usage:
+ 157          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 158          void set_zero_position_simspi(uint16 zero_position)
+ 159          {    
+ 160   1          zero_position = (uint16)(4096 - zero_position);
+C51 COMPILER V9.57.0.0   SEEKFREE_ABSOLUTE_ENCODER                                         12/09/2026 10:01:53 PAGE 4   
+
+ 161   1          zero_position = zero_position << 4;
+ 162   1          encoder_simspi_w_reg_byte(ZERO_L_REG,(uint8)zero_position);//设置零位
+ 163   1          encoder_simspi_w_reg_byte(ZERO_H_REG,zero_position>>8);
+ 164   1      }
+ 165          
+ 166          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 167          //  @brief      写入一个数据到编码器的寄存器
+ 168          //  @param      void
+ 169          //  @return     uint16       返回角度值0-4096 对应0-360°
+ 170          //  @since      v1.0
+ 171          //  Sample usage:
+ 172          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 173          uint16 encoder_angle_simspi(void)
+ 174          {
+ 175   1          uint16 angle;
+ 176   1      
+ 177   1          ABS_ENCODER_CSN (0);
+ 178   1          angle = simspi_wr_byte(0x00);      
+ 179   1          angle <<= 8;                    //存储高八位
+ 180   1          angle |= simspi_wr_byte(0x00);  //存储低八位
+ 181   1          ABS_ENCODER_CSN (1);   
+ 182   1          
+ 183   1          return (angle>>4);              //12位精度，因此右移四位                 
+ 184   1      }
+ 185          
+ 186          
+ 187          
+ 188          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 189          //  @brief      编码器自检函数
+ 190          //  @param      NULL
+ 191          //  @return     void          
+ 192          //  @since      v1.0
+ 193          //  Sample usage:       
+ 194          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 195          void encoder_self4_check(void)
+ 196          {
+ 197   1          uint8 val;
+ 198   1          do
+ 199   1          {
+ 200   2              encoder_simspi_r_reg_byte(6,&val);
+ 201   2        
+ 202   2              //卡在这里原因有以下几点
+ 203   2              //1 编码器坏了，如果是新的这样的概率极低
+ 204   2              //2 接线错误或者没有接好
+ 205   2          }while(0x1C != val);
+ 206   1      }
+ 207          
+ 208          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 209          //  @brief      编码器初始化函数
+ 210          //  @param      NULL
+ 211          //  @return     void          
+ 212          //  @since      v1.0
+ 213          //  Sample usage:       
+ 214          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 215          void encoder_init_simspi(void)
+ 216          {
+C51 COMPILER V9.57.0.0   SEEKFREE_ABSOLUTE_ENCODER                                         12/09/2026 10:01:53 PAGE 5   
+
+ 217   1          encoder_self4_check();          //自检
+ 218   1          
+ 219   1          encoder_simspi_w_reg_byte(DIR_REG,0x00);//设置旋转方向 正转数值变小：0x00   反转数值变大：0x80
+ 220   1      
+ 221   1          set_zero_position_simspi(0);             //设置零偏
+ 222   1      }
+ 223          
+ 224          
+ 225          //-------------------------以上为软件SPI--------------------------//
+ 226          //-------------------------以上为软件SPI--------------------------//
+ 227          //-------------------------以上为软件SPI--------------------------//
+ 228          
+ 229          
+ 230          //-------------------------以下为硬件SPI--------------------------//
+ 231          //-------------------------以下为硬件SPI--------------------------//
+ 232          //-------------------------以下为硬件SPI--------------------------//
+ 233          
+ 234          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 235          //  @brief      通过SPI写一个byte,同时读取一个byte
+ 236          //  @param      byte        发送的数据    
+ 237          //  @return     uint8       return 返回status状态
+ 238          //  @since      v1.0
+ 239          //  Sample usage:
+ 240          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 241          uint8 spi_wr_byte(uint8 byte)
+ 242          {  
+ 243   1        byte = spi_mosi(byte);
+ 244   1        return(byte);   
+ 245   1      }
+ 246          
+ 247          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 248          //  @brief      将val写入cmd对应的寄存器地址,同时返回status字节
+ 249          //  @param      cmd         命令字
+ 250          //  @param      val         待写入寄存器的数值
+ 251          //  @since      v1.0
+ 252          //  Sample usage:
+ 253          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 254          void spi_w_reg_byte(uint8 cmd, uint8 val)
+ 255          {
+ 256   1          ABS_ENCODER_SPI_CSN (0);
+ 257   1          cmd |= ABS_ENCODER_SPI_W;
+ 258   1          spi_wr_byte(cmd);                       
+ 259   1          spi_wr_byte(val);                                 
+ 260   1          ABS_ENCODER_SPI_CSN (1);       
+ 261   1      }
+ 262          
+ 263          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 264          //  @brief      读取cmd所对应的寄存器地址
+ 265          //  @param      cmd         命令字
+ 266          //  @param      *val        存储读取的数据地址
+ 267          //  @since      v1.0
+ 268          //  Sample usage:
+ 269          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 270          void spi_r_reg_byte(uint8 cmd, uint8 *val)
+ 271          {
+ 272   1          ABS_ENCODER_SPI_CSN (0);
+C51 COMPILER V9.57.0.0   SEEKFREE_ABSOLUTE_ENCODER                                         12/09/2026 10:01:53 PAGE 6   
+
+ 273   1          cmd |= ABS_ENCODER_SPI_R;
+ 274   1          spi_wr_byte(cmd);                                 
+ 275   1          *val = simspi_wr_byte(0);                             
+ 276   1          ABS_ENCODER_SPI_CSN (1);                                      
+ 277   1      }
+ 278          
+ 279          
+ 280          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 281          //  @brief      写入一个数据到编码器的寄存器
+ 282          //  @param      cmd         寄存器地址
+ 283          //  @param      *val        写入数据的地址
+ 284          //  @return     uint8       0：程序  1：失败
+ 285          //  @since      v1.0
+ 286          //  Sample usage:
+ 287          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 288          uint8 encoder_spi_w_reg_byte(uint8 cmd, uint8 val)
+ 289          {
+ 290   1          uint8 dat;
+ 291   1          ABS_ENCODER_SPI_CSN (0);
+ 292   1          cmd |= ABS_ENCODER_SPI_W;
+ 293   1          spi_wr_byte(cmd);                       
+ 294   1          spi_wr_byte(val);                                 
+ 295   1          ABS_ENCODER_SPI_CSN (1);   
+ 296   1        encoder_delay_us(1);
+ 297   1          ABS_ENCODER_SPI_CSN (0);
+ 298   1          dat = spi_wr_byte(0x00);                        
+ 299   1          spi_wr_byte(0x00);                                
+ 300   1          ABS_ENCODER_SPI_CSN (1);  
+ 301   1          
+ 302   1          if(val != dat)  return 1;   //写入失败
+ 303   1          return 0;                   //写入成功
+ 304   1      }
+ 305          
+ 306          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 307          //  @brief      读取寄存器
+ 308          //  @param      cmd         寄存器地址
+ 309          //  @param      *val        存储读取的数据地址
+ 310          //  @return     void
+ 311          //  @since      v1.0
+ 312          //  Sample usage:
+ 313          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 314          void encoder_spi_r_reg_byte(uint8 cmd, uint8 *val)
+ 315          {
+ 316   1          ABS_ENCODER_SPI_CSN (0);
+ 317   1          cmd |= ABS_ENCODER_SPI_R;
+ 318   1          spi_wr_byte(cmd);                       
+ 319   1          spi_wr_byte(0x00);   
+ 320   1      
+ 321   1          ABS_ENCODER_SPI_CSN (1);   
+ 322   1        encoder_delay_us(1);
+ 323   1          ABS_ENCODER_SPI_CSN (0);
+ 324   1          *val = spi_wr_byte(0x00);                       
+ 325   1          spi_wr_byte(0x00);                                
+ 326   1          ABS_ENCODER_SPI_CSN (1);
+ 327   1      }
+ 328          
+ 329          //--------------------------------------------------------------------------------------------------------
+             ------------
+C51 COMPILER V9.57.0.0   SEEKFREE_ABSOLUTE_ENCODER                                         12/09/2026 10:01:53 PAGE 7   
+
+ 330          //  @brief      设置零偏
+ 331          //  @param      zero_position  需要设置的零偏
+ 332          //  @return     void
+ 333          //  @since      v1.0
+ 334          //  Sample usage:
+ 335          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 336          void set_zero_position_spi(uint16 zero_position)
+ 337          {    
+ 338   1          zero_position = (uint16)(4096 - zero_position);
+ 339   1          zero_position = zero_position << 4;
+ 340   1          encoder_spi_w_reg_byte(ZERO_L_REG,(uint8)zero_position);//设置零位
+ 341   1          encoder_spi_w_reg_byte(ZERO_H_REG,zero_position>>8);
+ 342   1      }
+ 343          
+ 344          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 345          //  @brief      写入一个数据到编码器的寄存器
+ 346          //  @param      void
+ 347          //  @return     uint16       返回角度值0-4096 对应0-360°
+ 348          //  @since      v1.0
+ 349          //  Sample usage:
+ 350          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 351          uint16 encoder_angle_spi(void)
+ 352          {
+ 353   1          uint16 angle;
+ 354   1        angle = 0;
+ 355   1          ABS_ENCODER_SPI_CSN (0);
+ 356   1          angle = (uint16)spi_wr_byte(0x00);      
+ 357   1          angle <<= 8;                    //存储高八位
+ 358   1          angle |= (uint16)spi_wr_byte(0x00);  //存储低八位
+ 359   1          ABS_ENCODER_SPI_CSN (1);   
+ 360   1          
+ 361   1          return (angle>>4);              //12位精度，因此右移四位                 
+ 362   1      }
+ 363          
+ 364          
+ 365          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 366          //  @brief      编码器自检函数
+ 367          //  @param      NULL
+ 368          //  @return     void          
+ 369          //  @since      v1.0
+ 370          //  Sample usage:       
+ 371          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 372          void encoder_self5_check(void)
+ 373          {
+ 374   1        uint8 val;
+ 375   1          do
+ 376   1          {
+ 377   2              encoder_spi_r_reg_byte(6,&val);
+ 378   2              //卡在这里原因有以下几点
+ 379   2              //1 编码器坏了，如果是新的这样的概率极低
+ 380   2              //2 接线错误或者没有接好
+ 381   2          }while(0x1C != val);
+ 382   1      }
+ 383          
+ 384          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 385          //  @brief      编码器初始化函数
+C51 COMPILER V9.57.0.0   SEEKFREE_ABSOLUTE_ENCODER                                         12/09/2026 10:01:53 PAGE 8   
+
+ 386          //  @param      NULL
+ 387          //  @return     void          
+ 388          //  @since      v1.0
+ 389          //  Sample usage:       
+ 390          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 391          void encoder_init_spi(void)
+ 392          {
+ 393   1        spi_init(ABS_ENCODER_SPI_NUM, ABS_ENCODER_SPI_SCK_PIN, ABS_ENCODER_SPI_MOSI_PIN,ABS_ENCODER_SPI_MISO_PIN,
+             - 0, MASTER, SPI_SYSclk_DIV_4);
+ 394   1      
+ 395   1        encoder_self5_check();
+ 396   1        encoder_spi_w_reg_byte(DIR_REG,0x00);//设置旋转方向 正转数值变小：0x00   反转数值变大：0x80
+ 397   1        set_zero_position_spi(0);                   //设置零偏
+ 398   1      }
+ 399          
+ 400          
+ 401          //-------------------------以上为硬件SPI--------------------------//
+ 402          //-------------------------以上为硬件SPI--------------------------//
+ 403          //-------------------------以上为硬件SPI--------------------------//
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =   1190    ----
+   CONSTANT SIZE    =   ----    ----
+   XDATA SIZE       =     41    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =   ----    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

@@ -1,0 +1,2065 @@
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 1   
+
+
+C51 COMPILER V9.57.0.0, COMPILATION OF MODULE MAIN
+OBJECT MODULE PLACED IN .\Out_File\main.obj
+COMPILER INVOKED BY: d:\Keil_v5\C51\BIN\C51.EXE ..\USER\src\main.c LARGE OMF2 OPTIMIZE(0,SPEED) BROWSE INCDIR(..\..\Libr
+                    -aries\libraries;..\..\Libraries\seekfree_libraries;..\..\Libraries\seekfree_peripheral;..\USER\inc;..\USER\src;..\CODE;.
+                    -.\..\Libraries\seekfree_components) DEBUG PRINT(.\Out_File\main.lst) TABS(2) OBJECT(.\Out_File\main.obj)
+
+line level    source
+
+   1          #include "headfile.h"
+   2          
+   3          /*--------------------------------------------------------------------------------------------------------
+             ------------
+   4           * 五路循迹 + 正前方超声波避障（STC8H8K64U / 逐飞库 V1.9.2 / 小车 PCB）
+   5           *
+   6           * 功能：
+   7           *   五路 TCRT5000 循迹、PID 转向、站点停车、内外圈交替、
+   8           *   HC-SR04 正前方避障、OLED 调参、EEPROM 保存参数。
+   9           *
+  10           * 引脚（与原理图一致，改线只改这一段）：
+  11           *   PWMA = PWM3P_P24   TB6612 A 路调速        AIN1 = P2.5   AIN2 = P2.3
+  12           *   PWMB = PWM4P_P26   TB6612 B 路调速        BIN1 = P2.7   BIN2 = P4.5
+  13           *   SERVO= PWM6_P21    转向舵机（50Hz）        中位 1500us，范围 1000..2000us
+  14           *   G1..G5 = P4.4 / P4.2 / P4.1 / P3.7 / P3.6  五路 TCRT5000
+  15           *   TRIG = P1.6（K3 排针）  ECHO = P1.3（K4 排针）  HC-SR04，固定正前方，不转舵机
+  16           *   LED  = P3.5（低电平亮） K1 = P1.0  K2 = P1.1
+  17           *
+  18           * 按键：
+  19           *   K1 短按启动/停止，长按进入参数菜单；
+  20           *   K2 菜单加/减、确认，站点等待时手动放行；
+  21           *   K3/K4 排针被 HC-SR04 占用，不接按键；板上第 5 个轻触键为硬件复位。
+  22           *
+  23           * 运行流程：
+  24           *   上电先选内/外圈，再选停车时间；确认后按 K1 启动。
+  25           *   站点停车时间 5 s 一档，0 = 按 K2 手动放行，默认 40 s，上限 120 s。
+  26           *   停稳后 P2.2 输出高电平（CAR READY），机械臂光电看到车即抓；
+  27           *   放行后按 ALT_ROUTE_EN 切换到另一圈（内→外→内……）。
+  28           *
+  29           * 避障：
+  30           *   每 60 ms 测一次正前方距离（量程限制 60 cm，超时按前方无近障碍处理）；
+  31           *   <=15 cm 连续 2 次停车，>=20 cm 连续 3 次恢复；15~20 cm 为回差区。
+  32           *
+  33           * OLED 调参：
+  34           *   上电默认 STOP，按 K1 启动；长按 K1 约 0.8 s 进入参数菜单。
+  35           *   菜单里 K1 短按 = 下一项，K2 短按 = +1 档，长按 K2 = -1 档，
+  36           *   长按 K1 = 保存到 EEPROM 并退出（退出后仍为 STOP，需再按 K1 启动）。
+  37           *   可调项：LEVEL / MOTOR / STEER / SPEED / KP / KI / KD / STOP / RESUME / CENTER。
+  38           *   转向为 PID：steer = CENTER + STEER_SIGN*(e*KP + ∫e*KI + de*KD)；
+  39           *   丢线时沿最后方向低速找线 600 ms，仍找不到才停。
+  40           *
+  41           * 说明：本文件只保留当前最终版，不再记录历史版本。
+  42           *--------------------------------------------------------------------------------------------------------
+             -----------*/
+  43          
+  44          /* ---------------- 引脚 ---------------- */
+  45          #define PWMA            PWM3P_P24
+  46          #define PWMB            PWM4P_P26
+  47          #define AIN1            P25
+  48          #define AIN2            P23
+  49          #define BIN1            P27
+  50          #define BIN2            P45
+  51          #define SERVO           PWM6_P21
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 2   
+
+  52          
+  53          #define G1              P44
+  54          #define G2              P42
+  55          #define G3              P41
+  56          #define G4              P37
+  57          #define G5              P36
+  58          
+  59          #define TRIG            P16
+  60          #define ECHO            P13
+  61          #define LED             P35
+  62          #define K1              P10
+  63          #define K2              P11
+  64          
+  65          /* ---------------- 可调参数（默认值） ----------------
+  66           * 这些默认值只在 EEPROM 没有有效参数时使用；运行中按菜单修改的是下面的 cfg_xxx 变量。
+  67           */
+  68          #define DEF_LEVEL           0           /* 压黑线时传感器输出电平：0 或 1 */
+  69          #define DEF_MOTOR_SIGN      (-1)        /* 实车实测：默认 1 时两轮都倒转，改成 -1 */
+  70          #define DEF_STEER_SIGN      (+1)        /* 实车实测：线在 G5 侧应向右打角；若反向改成 -1 */
+  71          #define DEF_SPEED_BASE      3600        /* 直道基础占空比 1600..5000（外圈实测稳定） */
+  72          #define DEF_KP              240         /* 偏差 1 格 -> 240us */
+  73          #define DEF_KI              0           /* 外圈先不用积分，内圈用 5 */
+  74          #define DEF_KD              60          /* 偏差变化 -> 60us，提供阻尼 */
+  75          #define DEF_STOP_CM         15          /* 小于等于此距离停车 */
+  76          #define DEF_RESUME_CM       20          /* 大于等于此距离恢复（必须大于 STOP） */
+  77          #define DEF_CENTER_US       1500        /* 舵机中位，1300..1700us */
+  78          #define DEF_TRACK           1           /* 1=外圈 OUTER（上电默认） 0=内圈 INNER */
+  79          
+  80          #define MOTOR_PWM_HZ        5000        /* 电机 PWM 频率，组 A */
+  81          #define SERVO_MIN_US        1000        /* 右极限 */
+  82          #define SERVO_MAX_US        2000        /* 左极限 */
+  83          #define SPEED_MIN           1600        /* 循迹最低占空比 */
+  84          #define LOST_STOP_MS        600         /* 丢线后先低速找线，600ms 仍找不到才停车 */
+  85          #define LOST_SPEED          1200        /* 丢线找线速度，低于正常循迹 */
+  86          #define LOST_STEER_US       450         /* 丢线时沿最后方向多打的角度 */
+  87          #define INT_LIMIT           20          /* 积分累计限幅，防止弯道积分饱和 */
+  88          #define BRANCH_WINDOW_MS    8000        /* 起步 8s 内允许"兜底解锁"（起跑到切点 <1m） */
+  89          #define BRANCH_ARM_MS       700         /* 没压到起跑黑条时的兜底解锁时间 */
+  90          #define BRANCH_BIAS_US      300         /* 切点处打角量，进内圈用 */
+  91          #define BRANCH_BIAS_MS      650         /* 打角持续时间：短了会滑回共用段，走成外圈 */
+  92          #define BRANCH_FOLLOW_PCT   50          /* 打角期间循迹权重降到 50%，别把车又拉回共用段 */
+  93          #define BRANCH_WIDE_MS      25          /* 线变宽持续这么久才认切点，滤掉单帧毛刺 */
+  94          #define BRANCH_MIN_SENSORS  2           /* 同时黑几路算"变宽"：实测正常直道只有 1 路灭，
+  95                                                    * 切点两条线进来才 2 路灭，所以门槛就是 2 */
+  96          #define BRANCH_INNER_LEFT   (+1)        /* 内圈分支在左：+1=向左切，场地反过来就改 -1 */
+  97          
+  98          /* ---------------- 循迹算法参数（编译期，不进菜单） ----------------
+  99           * 参考做法：
+ 100           *   1) 加权误差 + PID（五路数字探头的通用方案）
+ 101           *   2) 误差低通：五路探头是离散的，偏差会 0/1/2 跳档，D 项因此被放大成抖动
+ 102           *   3) 急弯开环补偿：PID 在急弯本就压不住，需在闭环之外补一把并降速
+ 103           *   4) 条件积分：偏差大时不累加，避免弯道积分饱和后回正过冲
+ 104           * 论文与官方实现：arXiv 2111.04149 / github.com/sametoguten/STM32-Line-Follower-with-PID
+ 105           */
+ 106          #define ERR_FILT_SHIFT      2           /* 误差低通：每周期跟 1/4，约 4 个周期(20ms)收敛 */
+ 107          #define KP_EDGE_PCT         100         /* |e|=1 时 KP 百分比，保持你调好的手感 */
+ 108          #define KP_CURVE_PCT        135         /* |e|=2 急弯时 KP 放大到 135% */
+ 109          #define CURVE_BOOST_US      150         /* 急弯在 PID 之外额外补的开环打角 */
+ 110          #define SPD_STRAIGHT_PCT    100         /* |e|=0 直道：全速 */
+ 111          #define SPD_EDGE_PCT        88          /* |e|=1：88% */
+ 112          #define SPD_CURVE_PCT       62          /* |e|=2 急弯：先降到 62% 再拐 */
+ 113          #define SPD_DE_PCT          8           /* 偏差每突变 1 格再降 8% */
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 3   
+
+ 114          #define SPD_BLIND_PCT       70          /* 五路全白（线在探头之间）时按 70% 速度直行 */
+ 115          
+ 116          #define AVOID_STOP_CNT      2           /* 连续 2 次确认障碍 */
+ 117          #define AVOID_CLEAR_CNT     3           /* 连续 3 次确认畅通 */
+ 118          #define AVOID_PERIOD_MS     60          /* 测距周期，HC-SR04 建议 >=60ms */
+ 119          #define AVOID_MAX_CM        60          /* 只关心 60cm 内，缩短阻塞时间 */
+ 120          
+ 121          /* ---------------- 站点标记（指导书：启停车点 / 装卸货点） ----------------
+ 122           * 站点标记是横跨轨道的短黑条，多路会同时读到黑；正常循迹只有 1 路黑，
+ 123           * 内外圈切点 2 路黑，弯道里车身斜切偶尔会瞬间扫到 3 路。
+ 124           * 所以门槛必须取 4 路——3 路会在拐角误停（实测）。
+ 125           * 靠"全黑持续时长"滤掉毛刺和真正丢线：
+ 126           *   < STATION_MIN_MS       毛刺/过线抖动/拐角斜切，忽略
+ 127           *   STATION_MIN_MS..MAX_MS 站点标记 -> 停车
+ 128           *   > STATION_MAX_MS       车真的趴在黑里（丢线/手挡），不算站点
+ 129           * 另外要求进站前在直道稳定一段时间，避免弯道合并处误停。 */
+ 130          #define STATION_MIN_MS      15          /* 全黑持续 >=15ms 才认作标记（拐角斜切更短） */
+ 131          #define STATION_MAX_MS      250         /* 上限放得很宽：慢速过条也要能认 */
+ 132          #define STATION_MIN_SENSORS 4           /* 同时黑的路数 >=4 才算横穿标记（拐角可能到 3） */
+ 133          #define STATION_GAP_MS      1200        /* 两次停车最小间隔，防同一条线重复触发 */
+ 134          #define STATION_STRAIGHT_MS 120         /* 进站前需在直道稳定 120ms */
+ 135          #define STATION_OUT_MS      1500        /* 到位信号至少保持 1.5s，保证机械臂读到 */
+ 136          
+ 137          #define DEF_DWELL_S         40          /* 站点停车等待秒数，默认 40 秒
+ 138                                                   * （机械臂一轮抓放约 30 秒，留 10 秒余量；
+ 139                                                   *   0 = 按 K2 手动放行） */
+ 140          #define DWELL_MAX_S         120         /* 停车时间上限，须 >= 机械臂一轮时长 */
+ 141          #define DWELL_STEP_S        5           /* 上电选择界面 K1 每次 +5 秒 */
+ 142          #define DEF_STATION_EN      1           /* 1 = 启用站点停车，0 = 只循迹不停 */
+ 143          #define ALT_ROUTE_EN        1           /* 1=每次停站放行后内外圈交替；
+ 144                                                   * 0=老行为，每圈都跑选定那一圈 */
+ 145          
+ 146          /* 到位信号输出脚。注意：PDIP40 封装**没有 P1.2**（原理图 P1 只引出
+ 147           * P1.0/P1.1/P1.3/P1.4/P1.5/P1.6/P1.7），所以不能用 P1.2。
+ 148           * 默认 P2.2（网络名 PWM2，H5 舵机口第 2 脚，旁边第 3 脚就是 GND，最好接线）；
+ 149           * 若机械臂占了 H5，把下面三行一起换掉：
+ 150           *   改用 P2.0（PWM1 / H4）      -> P20, P2M0, P2M1, 0x01
+ 151           *   改用 P1.7（PWM5 / H6）      -> P17, P1M0, P1M1, 0x80
+ 152           *   改用 P0.0（LCD1602 排针第 7 脚，未插 LCD 时可用） -> P00, P0M0, P0M1, 0x01 */
+ 153          #define STATION_OUT         P22
+ 154          #define STATION_OUT_M0      P2M0
+ 155          #define STATION_OUT_M1      P2M1
+ 156          #define STATION_OUT_MASK    0x04
+ 157          
+ 158          /* ---------------- 运行参数（菜单可改，EEPROM 可存） ---------------- */
+ 159          static uint8  cfg_level      = DEF_LEVEL;
+ 160          static int8   cfg_motor_sign = DEF_MOTOR_SIGN;
+ 161          static int8   cfg_steer_sign = DEF_STEER_SIGN;
+ 162          static uint16 cfg_speed_base = DEF_SPEED_BASE;
+ 163          static uint16 cfg_kp         = DEF_KP;
+ 164          static uint16 cfg_ki         = DEF_KI;
+ 165          static uint16 cfg_kd         = DEF_KD;
+ 166          static uint8  cfg_stop_cm    = DEF_STOP_CM;
+ 167          static uint8  cfg_resume_cm  = DEF_RESUME_CM;
+ 168          static uint16 cfg_center_us  = DEF_CENTER_US;
+ 169          static uint8  cfg_track      = DEF_TRACK;
+ 170          static uint8  cfg_dwell_s    = DEF_DWELL_S;      /* 站点等待秒数，0 = 手动 */
+ 171          static uint8  cfg_station_en = DEF_STATION_EN;   /* 站点停车总开关 */
+ 172          static uint8  cur_track      = DEF_TRACK;        /* 本圈实际跑的轨道
+ 173                                                            * （交替时变，不写 EEPROM） */
+ 174          
+ 175          /* 内圈/外圈两套起始参数：切换轨道时加载，之后可在菜单里继续微调 */
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 4   
+
+ 176          typedef struct
+ 177          {
+ 178              uint16 speed;
+ 179              uint16 kp;
+ 180              uint16 ki;
+ 181              uint16 kd;
+ 182          } track_profile_t;
+ 183          
+ 184          #define TRACK_COUNT         2
+ 185          static const track_profile_t track_profiles[TRACK_COUNT] =
+ 186          {
+ 187              { 2400, 280, 5, 80 },           /* 0 INNER：内圈慢、打角大、阻尼大 */
+ 188              { 3600, 240, 0, 60 }            /* 1 OUTER：外圈快，你实测稳定的那组 */
+ 189          };
+ 190          
+ 191          /* ---------------- 菜单 ---------------- */
+ 192          #define MENU_CNT            12
+ 193          #define KEY_LONG_MS         800         /* 长按判定时间 */
+ 194          #define CFG_EEPROM_ADDR     0x0000      /* EEPROM 第 0 页，19 字节参数 */
+ 195          #define CFG_MAGIC           0x5D        /* 参数区 magic；旧参数自动作废 */
+ 196          #define CFG_LEN             19
+ 197          
+ 198          static uint8 menu_mode = 0;
+ 199          static uint8 menu_idx  = 0;
+ 200          
+ 201          /* ---------------- 全局状态 ---------------- */
+ 202          static uint8  g_blocked = 0;            /* 1 = 前方有障碍，停车等待 */
+ 203          static uint16 g_distance = 999;         /* 最近一次距离，999 = 超时/无效 */
+ 204          static uint8  g_sensor_err = 0;         /* 连续无效次数 */
+ 205          
+ 206          /* 内/外圈切点短打角（每一圈都在同一个分岔点重来一次） */
+ 207          static uint16 g_branch_window_ms = 0;
+ 208          static uint16 g_branch_bias_ms = 0;
+ 209          static uint16 g_branch_wide_ms = 0;
+ 210          static int16  g_branch_bias = 0;
+ 211          static uint8  g_branch_seen_bar = 0;    /* 1 = 见过起跑黑条，正在等它重新出现 */
+ 212          static uint8  g_branch_clear_cnt = 0;   /* 黑条之后连续窄线次数 */
+ 213          static uint8  g_branch_armed = 0;       /* 1 = 已跨过起跑条，可以找切点 */
+ 214          
+ 215          /* ---------------- 站点状态（指导书流水线） ---------------- */
+ 216          static uint8  g_mask_last = 0;          /* 上一控制周期的五路掩码，站点检测复用 */
+ 217          static int8   g_err_last = 0;           /* 上一控制周期的误差，判断是否在直道 */
+ 218          static uint16 g_station_gap = 0;        /* 距上次停站的毫秒数 */
+ 219          static uint8  g_station_active = 0;     /* 1 = 正在过标记线，此时全黑不按丢线处理 */
+ 220          static uint8  g_station_hit = 0;        /* 1 = 检测到站点，交主循环停车 */
+ 221          static uint8  g_station_cnt = 0;        /* 已停靠站数，OLED 显示，用于答辩演示 */
+ 222          
+ 223          /* ---------------- 函数声明 ---------------- */
+ 224          void motor_init(void);
+ 225          void motor_set(int16 speed);
+ 226          void servo_init(void);
+ 227          void servo_set(uint16 pulse_us);
+ 228          void track_init(void);
+ 229          uint8 track_mask(void);
+ 230          uint8 track_mask_filtered(void);
+ 231          int8 track_error(void);
+ 232          void track_control(void);
+ 233          void track_apply(uint8 idx);
+ 234          void track_start_reset(void);
+ 235          void route_next_lap(void);
+ 236          void track_select(void);
+ 237          void hcsr04_init(void);
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 5   
+
+ 238          uint8 hcsr04_read(uint16 *cm, uint16 max_cm);
+ 239          void avoid_poll(void);
+ 240          uint8 avoid_blocked(void);
+ 241          uint16 avoid_distance(void);
+ 242          void station_poll(void);
+ 243          void station_reset(void);
+ 244          void oled_show_dwell(uint16 left_s);
+ 245          uint8 key_events(void);
+ 246          void oled_show(uint8 run);
+ 247          
+ 248          void cfg_load(void);
+ 249          uint8 cfg_save(void);
+ 250          void menu_enter(void);
+ 251          void menu_show_static(void);
+ 252          void menu_draw_value(void);
+ 253          void menu_draw_live(void);
+ 254          void menu_step(int8 dir);
+ 255          int16 menu_get(void);
+ 256          void menu_set(int16 v);
+ 257          uint8 *menu_name(uint8 idx);
+ 258          void oled_clear_line(uint8 y);
+ 259          
+ 260          /* ================================================================
+ 261           * 电机
+ 262           * ================================================================ */
+ 263          void motor_init(void)
+ 264          {
+ 265   1          /* 方向脚 + PWM 脚都设推挽 */
+ 266   1          P2M0 |= 0xF8;                   /* P2.3 / P2.4 / P2.5 / P2.6 / P2.7 */
+ 267   1          P2M1 &= ~0xF8;
+ 268   1          P4M0 |= 0x20;                   /* P4.5 */
+ 269   1          P4M1 &= ~0x20;
+ 270   1      
+ 271   1          AIN1 = 1; AIN2 = 1;             /* 上电先刹车，防止乱转 */
+ 272   1          BIN1 = 1; BIN2 = 1;
+ 273   1      
+ 274   1          pwm_init(PWMA, MOTOR_PWM_HZ, 0);
+ 275   1          pwm_init(PWMB, MOTOR_PWM_HZ, 0);
+ 276   1      }
+ 277          
+ 278          /* speed > 0 前进，speed < 0 后退，0 刹车；范围 -10000..10000 */
+ 279          void motor_set(int16 speed)
+ 280          {
+ 281   1          uint16 duty;
+ 282   1          uint8  dir;
+ 283   1      
+ 284   1          speed = (int16)(speed * cfg_motor_sign);
+ 285   1      
+ 286   1          if(speed > 0)
+ 287   1          {
+ 288   2              dir = 1;
+ 289   2              duty = (uint16)speed;
+ 290   2          }
+ 291   1          else if(speed < 0)
+ 292   1          {
+ 293   2              dir = 2;
+ 294   2              duty = (uint16)(-speed);
+ 295   2          }
+ 296   1          else
+ 297   1          {
+ 298   2              dir = 0;
+ 299   2              duty = 0;
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 6   
+
+ 300   2          }
+ 301   1      
+ 302   1          if(duty > PWM_DUTY_MAX)
+ 303   1          {
+ 304   2              duty = PWM_DUTY_MAX;
+ 305   2          }
+ 306   1      
+ 307   1          if(dir == 1)                    /* 前进：AIN 0/1，BIN 0/1 */
+ 308   1          {
+ 309   2              AIN1 = 0; AIN2 = 1;
+ 310   2              BIN1 = 0; BIN2 = 1;
+ 311   2          }
+ 312   1          else if(dir == 2)               /* 后退：AIN 1/0，BIN 1/0 */
+ 313   1          {
+ 314   2              AIN1 = 1; AIN2 = 0;
+ 315   2              BIN1 = 1; BIN2 = 0;
+ 316   2          }
+ 317   1          else                            /* 刹车：1/1，输出短接 */
+ 318   1          {
+ 319   2              AIN1 = 1; AIN2 = 1;
+ 320   2              BIN1 = 1; BIN2 = 1;
+ 321   2          }
+ 322   1      
+ 323   1          pwm_duty(PWMA, duty);
+ 324   1          pwm_duty(PWMB, duty);
+ 325   1      }
+ 326          
+ 327          /* ================================================================
+ 328           * 舵机
+ 329           * ================================================================ */
+ 330          void servo_init(void)
+ 331          {
+ 332   1          P2M0 |= 0x02;                   /* P2.1 推挽 */
+ 333   1          P2M1 &= ~0x02;
+ 334   1          pwm_init(SERVO, 50, cfg_center_us / 2);   /* 50Hz，1 count = 2us */
+ 335   1      }
+ 336          
+ 337          void servo_set(uint16 pulse_us)
+ 338          {
+ 339   1          if(pulse_us < SERVO_MIN_US) pulse_us = SERVO_MIN_US;
+ 340   1          if(pulse_us > SERVO_MAX_US) pulse_us = SERVO_MAX_US;
+ 341   1          pwm_duty(SERVO, pulse_us / 2);
+ 342   1      }
+ 343          
+ 344          /* ================================================================
+ 345           * 五路循迹
+ 346           * ================================================================ */
+ 347          void track_init(void)
+ 348          {
+ 349   1          /* G1..G5 全部准双向输入 */
+ 350   1          P4M0 &= ~0x16;                  /* P4.1 / P4.2 / P4.4 */
+ 351   1          P4M1 &= ~0x16;
+ 352   1          P3M0 &= ~0xC0;                  /* P3.6 / P3.7 */
+ 353   1          P3M1 &= ~0xC0;
+ 354   1      }
+ 355          
+ 356          /* bit0..bit4 = G1..G5，1 表示压黑线 */
+ 357          uint8 track_mask(void)
+ 358          {
+ 359   1          uint8 raw;
+ 360   1          uint8 m;
+ 361   1      
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 7   
+
+ 362   1          raw  = (uint8)(G1 ? 0x01 : 0x00);
+ 363   1          raw |= (uint8)(G2 ? 0x02 : 0x00);
+ 364   1          raw |= (uint8)(G3 ? 0x04 : 0x00);
+ 365   1          raw |= (uint8)(G4 ? 0x08 : 0x00);
+ 366   1          raw |= (uint8)(G5 ? 0x10 : 0x00);
+ 367   1      
+ 368   1          if(cfg_level)
+ 369   1          {
+ 370   2              m = raw & 0x1F;
+ 371   2          }
+ 372   1          else
+ 373   1          {
+ 374   2              m = (uint8)(~raw) & 0x1F;
+ 375   2          }
+ 376   1          return m;
+ 377   1      }
+ 378          
+ 379          /* 3 次采样多数表决：滤掉单次阴影/反光造成的跳变，10ms 内跟上线变化 */
+ 380          uint8 track_mask_filtered(void)
+ 381          {
+ 382   1          static uint8 h0 = 0, h1 = 0, h2 = 0;
+ 383   1          static uint8 started = 0;
+ 384   1          uint8 raw;
+ 385   1          uint8 m = 0;
+ 386   1          uint8 i;
+ 387   1          uint8 b;
+ 388   1      
+ 389   1          raw = track_mask();
+ 390   1          if(!started)
+ 391   1          {
+ 392   2              h0 = raw;
+ 393   2              h1 = raw;
+ 394   2              h2 = raw;
+ 395   2              started = 1;
+ 396   2          }
+ 397   1          else
+ 398   1          {
+ 399   2              h2 = h1;
+ 400   2              h1 = h0;
+ 401   2              h0 = raw;
+ 402   2          }
+ 403   1      
+ 404   1          for(i = 0; i < 5; i++)
+ 405   1          {
+ 406   2              b = (uint8)(((h0 >> i) & 1) + ((h1 >> i) & 1) + ((h2 >> i) & 1));
+ 407   2              if(b >= 2)
+ 408   2              {
+ 409   3                  m |= (uint8)(1 << i);
+ 410   3              }
+ 411   2          }
+ 412   1          return m;
+ 413   1      }
+ 414          
+ 415          /* 返回 -2..+2（负=线在 G1 侧，正=线在 G5 侧），99 = 丢线/全黑异常 */
+ 416          int8 track_error(void)
+ 417          {
+ 418   1          static uint16 all_black_ms = 0;
+ 419   1          uint8  m;
+ 420   1          uint8  i;
+ 421   1          uint8  cnt;
+ 422   1          int16  sum;
+ 423   1      
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 8   
+
+ 424   1          m = track_mask_filtered();
+ 425   1          g_mask_last = m;
+ 426   1          if(m == 0)
+ 427   1          {
+ 428   2              /* 五路全白：黑线正落在两个探头之间（这条线比探头间距还窄，很常见）。
+ 429   2               * 绝不停车。这里保留上一次的偏差方向（只留符号），让车继续沿原方向修，
+ 430   2               * 比直接归零更不容易漂出去。 */
+ 431   2              all_black_ms = 0;
+ 432   2              if(g_err_last == 99 || g_err_last == 0)
+ 433   2              {
+ 434   3                  g_err_last = 0;
+ 435   3                  return 0;
+ 436   3              }
+ 437   2              g_err_last = (g_err_last > 0) ? 1 : -1;
+ 438   2              return g_err_last;
+ 439   2          }
+ 440   1      
+ 441   1          /* 五路同时黑超过 100ms：正常窄黑线不会这样，按阴影/异常处理，进入找线。
+ 442   1           * 但过站点标记线时本来就会全黑，此时不能判丢线，否则车在站前就开始找线。 */
+ 443   1          if(m == 0x1F)
+ 444   1          {
+ 445   2              all_black_ms += 5;
+ 446   2              if(all_black_ms >= 100 && !g_station_active)
+ 447   2              {
+ 448   3                  g_err_last = 99;
+ 449   3                  return 99;
+ 450   3              }
+ 451   2          }
+ 452   1          else
+ 453   1          {
+ 454   2              all_black_ms = 0;
+ 455   2          }
+ 456   1      
+ 457   1          sum = 0;
+ 458   1          cnt = 0;
+ 459   1          for(i = 0; i < 5; i++)
+ 460   1          {
+ 461   2              if(m & (uint8)(1 << i))
+ 462   2              {
+ 463   3                  sum += (int16)i - 2;     /* -2 -1 0 +1 +2 */
+ 464   3                  cnt++;
+ 465   3              }
+ 466   2          }
+ 467   1          return (int8)(sum / (int16)cnt);
+ 468   1      }
+ 469          
+ 470          /* ================================================================
+ 471           * 站点检测：指导书要求“AGV 运行至停车上货点停车 / 至停车点停车”
+ 472           * 每 5ms 调用一次，必须在 track_control() 之前，读上一周期的采样结果
+ 473           * ================================================================ */
+ 474          void station_poll(void)
+ 475          {
+ 476   1          static uint16 hold_ms = 0;          /* 本段全黑已持续多久 */
+ 477   1          static uint16 straight_ms = 0;      /* 进站前已在直道稳定多久 */
+ 478   1          uint8  i;
+ 479   1          uint8  black_cnt;
+ 480   1      
+ 481   1          black_cnt = 0;
+ 482   1          for(i = 0; i < 5; i++)
+ 483   1          {
+ 484   2              if(g_mask_last & (uint8)(1 << i)) black_cnt++;
+ 485   2          }
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 9   
+
+ 486   1      
+ 487   1          if(g_station_gap < STATION_GAP_MS)
+ 488   1          {
+ 489   2              g_station_gap += 5;
+ 490   2          }
+ 491   1      
+ 492   1          if(!cfg_station_en)
+ 493   1          {
+ 494   2              hold_ms = 0;
+ 495   2              g_station_active = 0;
+ 496   2              return;
+ 497   2          }
+ 498   1      
+ 499   1          /* 直道计时：偏差 0/1 格算直道，2 格或丢线清零 */
+ 500   1          if(g_err_last >= -1 && g_err_last <= 1)
+ 501   1          {
+ 502   2              if(straight_ms < 60000) straight_ms += 5;
+ 503   2          }
+ 504   1          else
+ 505   1          {
+ 506   2              straight_ms = 0;
+ 507   2          }
+ 508   1      
+ 509   1          if(black_cnt >= STATION_MIN_SENSORS)
+ 510   1          {
+ 511   2              hold_ms += 5;
+ 512   2              if(hold_ms >= STATION_MIN_MS)
+ 513   2              {
+ 514   3                  g_station_active = 1;       /* 确认是标记线，全黑不再判丢线 */
+ 515   3              }
+ 516   2              return;
+ 517   2          }
+ 518   1      
+ 519   1          /* 全黑结束，结算这一段：长度落在窗口内、且在直道、且间隔够久才停车 */
+ 520   1          if(hold_ms >= STATION_MIN_MS && hold_ms <= STATION_MAX_MS
+ 521   1             && straight_ms >= STATION_STRAIGHT_MS
+ 522   1             && g_station_gap >= STATION_GAP_MS)
+ 523   1          {
+ 524   2              g_station_hit = 1;
+ 525   2              g_station_gap = 0;
+ 526   2              g_station_cnt++;
+ 527   2              if(g_station_cnt > 99) g_station_cnt = 99;
+ 528   2          }
+ 529   1          hold_ms = 0;
+ 530   1          g_station_active = 0;
+ 531   1      }
+ 532          
+ 533          /* 清站点检测状态，启动/换圈时调用 */
+ 534          void station_reset(void)
+ 535          {
+ 536   1          g_station_hit = 0;
+ 537   1          g_station_active = 0;
+ 538   1          g_station_gap = 0;
+ 539   1      }
+ 540          
+ 541          /* 每次按 K1 启动时复位：切点判定按"圈"循环，每圈都能重新打角 */
+ 542          void track_start_reset(void)
+ 543          {
+ 544   1          g_branch_window_ms = BRANCH_WINDOW_MS;
+ 545   1          g_branch_bias_ms = 0;
+ 546   1          g_branch_wide_ms = 0;
+ 547   1          g_branch_bias = 0;
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 10  
+
+ 548   1          g_branch_seen_bar = 0;
+ 549   1          g_branch_clear_cnt = 0;
+ 550   1          g_branch_armed = 0;
+ 551   1          station_reset();                /* 起步 1.2s 内不认站点，避开起跑黑条 */
+ 552   1      }
+ 553          
+ 554          /* 停站放行后切到另一圈（内外交替）
+ 555           * 车刚离开停站黑条，这里直接把切点判定重新武装：
+ 556           * 接下来第一次"2 路以上变宽"就是分岔点，按新圈决定打不打角。
+ 557           * 同时加载新圈的速度/PID 参数（内圈慢、打角大；外圈快）。 */
+ 558          void route_next_lap(void)
+ 559          {
+ 560   1      #if ALT_ROUTE_EN
+ 561   1          cur_track = (uint8)(cur_track ^ 1);         /* 0<->1 交替 */
+ 562   1          if(cur_track >= TRACK_COUNT) cur_track = 0;
+ 563   1          track_apply(cur_track);
+ 564   1      
+ 565   1          /* 不立刻 armed：放行瞬间车可能还压在停车黑条上，若马上 armed
+ 566   1           * 会把"还压在黑条上"误判成切点变宽，车一出站就歪。
+ 567   1           * 这里只当"刚见过黑条"，等连续 3 帧窄线（约 15ms）后由主循环
+ 568   1           * 正常置 armed，下一处真正的变宽才是分岔。 */
+ 569   1          g_branch_armed    = 0;
+ 570   1          g_branch_seen_bar = 1;
+ 571   1          g_branch_clear_cnt = 0;
+ 572   1          g_branch_wide_ms  = 0;
+ 573   1          g_branch_bias_ms  = 0;
+ 574   1          g_branch_bias     = 0;
+ 575   1          g_branch_window_ms = 0;                     /* 关掉起步兜底，避免误打角 */
+ 576   1      #else
+                  track_start_reset();                        /* 关闭交替：保持原圈跑 */
+              #endif
+ 579   1      }
+ 580          
+ 581          /* 巡线控制：读偏差、低通和 PID 运算、输出转向和速度 */
+ 582          void track_control(void)
+ 583          {
+ 584   1          static int8  last_err = 0;
+ 585   1          static int16 integ = 0;
+ 586   1          static uint16 lost_ms = 0;
+ 587   1          static int16 e_fp = 0;          /* 低通后的误差，Q4 定点（实际值 ×16） */
+ 588   1          static int16 e_fp_last = 0;
+ 589   1      
+ 590   1          int8  e;
+ 591   1          int16 steer;
+ 592   1          int16 sp;
+ 593   1          int16 ad;
+ 594   1          int16 de;
+ 595   1          int16 d_abs;
+ 596   1          int16 dfp;
+ 597   1          int16 pterm;
+ 598   1          int16 dterm;
+ 599   1          uint8 mraw;
+ 600   1          uint8 cnt;
+ 601   1          uint8 i;
+ 602   1      
+ 603   1          e = track_error();
+ 604   1          g_err_last = e;
+ 605   1          if(g_branch_window_ms >= 5)
+ 606   1          {
+ 607   2              g_branch_window_ms -= 5;
+ 608   2          }
+ 609   1      
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 11  
+
+ 610   1          if(e == 99)                     /* 丢线：先沿最后方向低速找线，超时才停车 */
+ 611   1          {
+ 612   2              lost_ms += 5;
+ 613   2              integ = 0;                  /* 丢线时清积分，避免重新找到线时积分饱和 */
+ 614   2              e_fp = 0;                   /* 同时清低通状态，重新入线时从柔和开始 */
+ 615   2              e_fp_last = 0;
+ 616   2              if(last_err > 0)
+ 617   2              {
+ 618   3                  servo_set((uint16)(cfg_center_us + cfg_steer_sign * LOST_STEER_US));
+ 619   3              }
+ 620   2              else if(last_err < 0)
+ 621   2              {
+ 622   3                  servo_set((uint16)(cfg_center_us - cfg_steer_sign * LOST_STEER_US));
+ 623   3              }
+ 624   2              else
+ 625   2              {
+ 626   3                  servo_set(cfg_center_us);
+ 627   3              }
+ 628   2      
+ 629   2              if(lost_ms >= LOST_STOP_MS)
+ 630   2              {
+ 631   3                  motor_set(0);
+ 632   3              }
+ 633   2              else
+ 634   2              {
+ 635   3                  motor_set(LOST_SPEED);
+ 636   3              }
+ 637   2              return;
+ 638   2          }
+ 639   1      
+ 640   1          lost_ms = 0;
+ 641   1          de = (int16)(e - last_err);
+ 642   1      
+ 643   1          /* ---------- 内外圈切点选择：按"圈"循环，不是只做一次 ----------
+ 644   1           * 车是逆时针跑的，每圈经过的固定顺序是：
+ 645   1           *     起跑竖线(5 路全黑) -> 约 1 米直道 -> 切点(2 路黑) -> 内圈各弯角 -> 回到竖线
+ 646   1           * 所以判据取"每圈的起跑黑条"做复位：越过黑条之后第一次出现变宽就是切点。
+ 647   1           * 内圈的其余拐角虽然也是 2 路黑，但都排在切点之后，此时判定已经被用掉，
+ 648   1           * 不会再误触发。外圈不打角，整段跳过。
+ 649   1           * 原来用 g_branch_done 永久锁存，只切第一圈，第二圈起就滑回共用段走外圈了。 */
+ 650   1          if(cur_track == 0)              /* 按"本圈实际轨道"决定切不切内圈 */
+ 651   1          {
+ 652   2              mraw = track_mask();
+ 653   2              cnt = 0;
+ 654   2              for(i = 0; i < 5; i++)
+ 655   2              {
+ 656   3                  if(mraw & (uint8)(1 << i)) cnt++;
+ 657   3              }
+ 658   2      
+ 659   2              if(!g_branch_armed)
+ 660   2              {
+ 661   3                  /* 等待起跑黑条：压到 5 路全黑后，再回到窄线连续 3 帧即重新待命 */
+ 662   3                  if(cnt >= 5)
+ 663   3                  {
+ 664   4                      g_branch_seen_bar = 1;
+ 665   4                      g_branch_clear_cnt = 0;
+ 666   4                  }
+ 667   3                  else if(g_branch_seen_bar && cnt < BRANCH_MIN_SENSORS)
+ 668   3                  {
+ 669   4                      if(g_branch_clear_cnt < 3) g_branch_clear_cnt++;
+ 670   4                  }
+ 671   3                  else
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 12  
+
+ 672   3                  {
+ 673   4                      g_branch_clear_cnt = 0;
+ 674   4                  }
+ 675   3      
+ 676   3                  if(g_branch_seen_bar && g_branch_clear_cnt >= 3)
+ 677   3                  {
+ 678   4                      g_branch_armed = 1;
+ 679   4                      g_branch_wide_ms = 0;
+ 680   4                  }
+ 681   3                  /* 起步时车没压在黑条上：前 8s 内 700ms 后兜底解锁，保证第一圈也能切 */
+ 682   3                  else if(g_branch_window_ms
+ 683   3                          && g_branch_window_ms <= (BRANCH_WINDOW_MS - BRANCH_ARM_MS))
+ 684   3                  {
+ 685   4                      g_branch_armed = 1;
+ 686   4                      g_branch_wide_ms = 0;
+ 687   4                  }
+ 688   3              }
+ 689   2              else if(cnt >= BRANCH_MIN_SENSORS)    /* 待命后才找"变宽" */
+ 690   2              {
+ 691   3                  g_branch_wide_ms += 5;
+ 692   3                  if(g_branch_wide_ms >= BRANCH_WIDE_MS)   /* 持续 25ms，排除单帧毛刺 */
+ 693   3                  {
+ 694   4                      g_branch_bias = (int16)cfg_steer_sign
+ 695   4                                    * (int16)(-(int16)BRANCH_INNER_LEFT)
+ 696   4                                    * BRANCH_BIAS_US;
+ 697   4                      g_branch_bias_ms = BRANCH_BIAS_MS;
+ 698   4      
+ 699   4                      /* 本圈用掉了：退回"等下一次起跑黑条"，一圈后自动重新待命 */
+ 700   4                      g_branch_armed = 0;
+ 701   4                      g_branch_seen_bar = 0;
+ 702   4                      g_branch_clear_cnt = 0;
+ 703   4                      g_branch_wide_ms = 0;
+ 704   4                  }
+ 705   3              }
+ 706   2              else
+ 707   2              {
+ 708   3                  g_branch_wide_ms = 0;
+ 709   3              }
+ 710   2          }
+ 711   1      
+ 712   1          /* ---------- 1. 误差低通：把五路的离散跳档磨成连续量 ----------
+ 713   1           * 五路探头间距固定，偏差只能在 -2/-1/0/+1/+2 之间跳。
+ 714   1           * 直接把跳变喂给 D 项，舵机会一顿一顿；低通后 P、D 都连续。 */
+ 715   1          dfp = (((int16)e) << 4) - e_fp;
+ 716   1          e_fp += dfp / 4;                /* 每周期跟 1/4，约 20ms 收敛 */
+ 717   1      
+ 718   1          ad = (e > 0) ? (int16)e : (int16)(-e);
+ 719   1          d_abs = (de > 0) ? de : (int16)(-de);
+ 720   1          if(d_abs > 2) d_abs = 2;
+ 721   1      
+ 722   1          /* ---------- 2. 增益调度：小偏差柔、大偏差狠 ---------- */
+ 723   1          pterm = (int16)((e_fp * (int16)cfg_kp) / 16);
+ 724   1          if(ad >= 2)
+ 725   1          {
+ 726   2              pterm = (int16)(((int32)pterm * KP_CURVE_PCT) / 100);
+ 727   2          }
+ 728   1          else if(ad == 1)
+ 729   1          {
+ 730   2              pterm = (int16)(((int32)pterm * KP_EDGE_PCT) / 100);
+ 731   2          }
+ 732   1          /* ad==0 时不额外缩放，让 e_fp 的残余量自然衰减，避免回正一顿 */
+ 733   1      
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 13  
+
+ 734   1          /* ---------- 3. 条件积分：偏差大时停止累加 ----------
+ 735   1           * 弯道里一直累加会把积分顶饱和，出弯就冲出去；只在 |e|<=1 时积分。 */
+ 736   1          if(ad <= 1)
+ 737   1          {
+ 738   2              integ += (int16)e;
+ 739   2              if(integ > INT_LIMIT) integ = INT_LIMIT;
+ 740   2              if(integ < -INT_LIMIT) integ = -INT_LIMIT;
+ 741   2          }
+ 742   1          else
+ 743   1          {
+ 744   2              integ = 0;
+ 745   2          }
+ 746   1      
+ 747   1          /* ---------- 4. D 项：用低通后误差的差分，天然平滑 ---------- */
+ 748   1          dterm = (int16)(((e_fp - e_fp_last) * (int16)cfg_kd) / 16);
+ 749   1          e_fp_last = e_fp;
+ 750   1      
+ 751   1          steer = (int16)cfg_center_us
+ 752   1                + (int16)cfg_steer_sign * (pterm + integ * (int16)cfg_ki + dterm);
+ 753   1      
+ 754   1          /* ---------- 5. 急弯开环补偿 ----------
+ 755   1           * PID 在急弯本来就压不住（论文结论）：偏差打到最外一路时，
+ 756   1           * 在闭环之外再补一个固定打角，同时把速度压到 62%。 */
+ 757   1          if(ad >= 2)
+ 758   1          {
+ 759   2              steer += (int16)cfg_steer_sign
+ 760   2                     * ((e > 0) ? (int16)CURVE_BOOST_US : (int16)(-CURVE_BOOST_US));
+ 761   2          }
+ 762   1      
+ 763   1          if(g_branch_bias_ms >= 5)
+ 764   1          {
+ 765   2              /* 打角期间把循迹权重压到 50%：
+ 766   2               * 若仍然 100% 跟随，探头一看到内圈线就会把车往右拉回共用段，
+ 767   2               * 结果就是车头点一下又直走，绕成外圈。 */
+ 768   2              steer = (int16)cfg_center_us
+ 769   2                    + (int16)(((int32)(steer - (int16)cfg_center_us) * BRANCH_FOLLOW_PCT) / 100)
+ 770   2                    + g_branch_bias;
+ 771   2              g_branch_bias_ms -= 5;
+ 772   2          }
+ 773   1          if(steer < SERVO_MIN_US) steer = SERVO_MIN_US;
+ 774   1          if(steer > SERVO_MAX_US) steer = SERVO_MAX_US;
+ 775   1          servo_set((uint16)steer);
+ 776   1      
+ 777   1          /* ---------- 6. 速度分档：直道全速，弯道先降速再拐 ---------- */
+ 778   1          if(ad == 0)
+ 779   1          {
+ 780   2              sp = (int16)cfg_speed_base;
+ 781   2          }
+ 782   1          else if(ad == 1)
+ 783   1          {
+ 784   2              sp = (int16)(((uint32)cfg_speed_base * SPD_EDGE_PCT) / 100);
+ 785   2              sp -= (int16)((uint32)d_abs * (((uint32)cfg_speed_base * SPD_DE_PCT) / 100));
+ 786   2          }
+ 787   1          else
+ 788   1          {
+ 789   2              sp = (int16)(((uint32)cfg_speed_base * SPD_CURVE_PCT) / 100);
+ 790   2          }
+ 791   1          /* 五路全白（线在两个探头之间）时降速盲走：不再停车，只是别冲太快 */
+ 792   1          if(g_mask_last == 0)
+ 793   1          {
+ 794   2              sp = (int16)(((uint32)sp * SPD_BLIND_PCT) / 100);
+ 795   2          }
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 14  
+
+ 796   1          if(sp < SPEED_MIN) sp = SPEED_MIN;
+ 797   1          motor_set(sp);
+ 798   1          last_err = e;
+ 799   1      }
+ 800          
+ 801          /* 切换轨道时加载该轨道的起始参数；之后仍可用菜单微调 */
+ 802          void track_apply(uint8 idx)
+ 803          {
+ 804   1          if(idx >= TRACK_COUNT) idx = 0;
+ 805   1          cfg_speed_base = track_profiles[idx].speed;
+ 806   1          cfg_kp         = track_profiles[idx].kp;
+ 807   1          cfg_ki         = track_profiles[idx].ki;
+ 808   1          cfg_kd         = track_profiles[idx].kd;
+ 809   1      }
+ 810          
+ 811          /* ================================================================
+ 812           * HC-SR04：固定正前方，TIM1 轮询，无中断
+ 813           * ================================================================ */
+ 814          void hcsr04_init(void)
+ 815          {
+ 816   1          TRIG = 0;
+ 817   1      
+ 818   1          P1M0 |= 0x40;                   /* TRIG = P1.6 推挽 */
+ 819   1          P1M1 &= ~0x40;
+ 820   1          P1M0 &= ~0x08;                  /* ECHO = P1.3 输入 */
+ 821   1          P1M1 &= ~0x08;
+ 822   1      
+ 823   1          TMOD = (TMOD & 0x0F) | 0x10;    /* TIM1 方式 1，16 位 */
+ 824   1          AUXR |= 0x40;                   /* TIM1 1T */
+ 825   1          TR1 = 0;
+ 826   1          TF1 = 0;
+ 827   1      }
+ 828          
+ 829          /* 返回 0 = 测量有效；1 = 超时/无效。cm 只在有效时更新 */
+ 830          uint8 hcsr04_read(uint16 *cm, uint16 max_cm)
+ 831          {
+ 832   1          uint32 ov;
+ 833   1          uint32 t;
+ 834   1          uint32 limit;
+ 835   1          uint16 n;
+ 836   1          uint16 c;
+ 837   1      
+ 838   1          *cm = 0;
+ 839   1      
+ 840   1          /* 1. 10us 触发脉冲（用 TIM1 计数，不用 delay_us） */
+ 841   1          TRIG = 0;
+ 842   1          TH1 = 0; TL1 = 0; TF1 = 0;
+ 843   1          TR1 = 1;
+ 844   1          TRIG = 1;
+ 845   1          do
+ 846   1          {
+ 847   2              n = (uint16)(((uint16)TH1 << 8) | TL1);
+ 848   2          }while(n < 450);
+ 849   1          TRIG = 0;
+ 850   1          TR1 = 0;
+ 851   1      
+ 852   1          /* 2. 等 ECHO 上升沿，最多约 1.5ms */
+ 853   1          TH1 = 0; TL1 = 0; TF1 = 0;
+ 854   1          ov = 0;
+ 855   1          TR1 = 1;
+ 856   1          while(!ECHO)
+ 857   1          {
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 15  
+
+ 858   2              if(TF1)
+ 859   2              {
+ 860   3                  TF1 = 0;
+ 861   3                  ov += 65536UL;
+ 862   3                  if(ov > 70000UL)
+ 863   3                  {
+ 864   4                      TR1 = 0;
+ 865   4                      return 1;
+ 866   4                  }
+ 867   3              }
+ 868   2          }
+ 869   1      
+ 870   1          /* 3. 测高电平宽度，超过 max_cm 对应时间就返回（不无限等） */
+ 871   1          TH1 = 0; TL1 = 0; TF1 = 0;
+ 872   1          ov = 0;
+ 873   1          limit = (uint32)max_cm * 58UL * (sys_clk / 1000000UL);
+ 874   1      
+ 875   1          while(ECHO)
+ 876   1          {
+ 877   2              if(TF1)
+ 878   2              {
+ 879   3                  TF1 = 0;
+ 880   3                  ov += 65536UL;
+ 881   3                  if(ov > limit)
+ 882   3                  {
+ 883   4                      TR1 = 0;
+ 884   4                      return 1;
+ 885   4                  }
+ 886   3              }
+ 887   2          }
+ 888   1          t = ov + (uint32)(((uint16)TH1 << 8) | TL1);
+ 889   1          TR1 = 0;
+ 890   1      
+ 891   1          if(t < 200UL)                   /* 小于约 4.5us，不是有效回波 */
+ 892   1          {
+ 893   2              return 1;
+ 894   2          }
+ 895   1      
+ 896   1          /* cm = ticks / (58us/cm * sys_clk_MHz)
+ 897   1           * 例如 44.2368MHz：1cm = 58 * 44.2368 ≈ 2566 个 1T tick
+ 898   1           */
+ 899   1          c = (uint16)(t / (58UL * (sys_clk / 1000000UL)));
+ 900   1          if(c > 500)
+ 901   1          {
+ 902   2              return 1;
+ 903   2          }
+ 904   1      
+ 905   1          *cm = c;
+ 906   1          return 0;
+ 907   1      }
+ 908          
+ 909          /* 每 60ms 调用一次 */
+ 910          void avoid_poll(void)
+ 911          {
+ 912   1          static uint8 stop_cnt = 0;
+ 913   1          static uint8 clear_cnt = 0;
+ 914   1      
+ 915   1          uint16 cm;
+ 916   1      
+ 917   1          if(hcsr04_read(&cm, AVOID_MAX_CM) == 0)
+ 918   1          {
+ 919   2              g_sensor_err = 0;
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 16  
+
+ 920   2              g_distance = cm;
+ 921   2      
+ 922   2              if(cm <= cfg_stop_cm)
+ 923   2              {
+ 924   3                  clear_cnt = 0;
+ 925   3                  if(stop_cnt < 250) stop_cnt++;
+ 926   3                  if(stop_cnt >= AVOID_STOP_CNT)
+ 927   3                  {
+ 928   4                      g_blocked = 1;
+ 929   4                  }
+ 930   3              }
+ 931   2              else if(cm >= cfg_resume_cm)
+ 932   2              {
+ 933   3                  stop_cnt = 0;
+ 934   3                  if(clear_cnt < 250) clear_cnt++;
+ 935   3                  if(clear_cnt >= AVOID_CLEAR_CNT)
+ 936   3                  {
+ 937   4                      g_blocked = 0;
+ 938   4                  }
+ 939   3              }
+ 940   2              else
+ 941   2              {
+ 942   3                  /* 15..20cm 回差区：保持当前状态，避免走走停停 */
+ 943   3              }
+ 944   2          }
+ 945   1          else
+ 946   1          {
+ 947   2              /* 60cm 内没有回波：按“前方无近障碍”处理；连续无效只做提示，不锁死 */
+ 948   2              g_distance = 999;
+ 949   2              if(g_sensor_err < 250) g_sensor_err++;
+ 950   2              if(g_sensor_err >= 3)
+ 951   2              {
+ 952   3                  g_blocked = 0;
+ 953   3                  stop_cnt = 0;
+ 954   3                  clear_cnt = 0;
+ 955   3              }
+ 956   2          }
+ 957   1      }
+ 958          
+ 959          /* 返回 1 表示前方有障碍，主循环据此停车 */
+ 960          uint8 avoid_blocked(void)
+ 961          {
+ 962   1          return g_blocked;
+ 963   1      }
+ 964          
+ 965          /* 返回最近一次有效距离，999 表示超时/无效 */
+ 966          uint16 avoid_distance(void)
+ 967          {
+ 968   1          return g_distance;
+ 969   1      }
+ 970          
+ 971          /* ================================================================
+ 972           * 按键事件：每 5ms 调一次
+ 973           *   短按：按下后松开，且未达到长按时间
+ 974           *   长按：按住达到 KEY_LONG_MS，只报一次；松开不再报短按
+ 975           * 返回 bit0=K1短按 bit1=K1长按 bit2=K2短按 bit3=K2长按
+ 976           * ================================================================ */
+ 977          #define KEY_K1_SHORT    0x01
+ 978          #define KEY_K1_LONG     0x02
+ 979          #define KEY_K2_SHORT    0x04
+ 980          #define KEY_K2_LONG     0x08
+ 981          
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 17  
+
+ 982          uint8 key_events(void)
+ 983          {
+ 984   1          static uint8  c1 = 0, c2 = 0;       /* 消抖计数 */
+ 985   1          static uint8  s1 = 0, s2 = 0;       /* 稳定按下状态 */
+ 986   1          static uint16 h1 = 0, h2 = 0;       /* 按住时长 */
+ 987   1          static uint8  l1 = 0, l2 = 0;       /* 长按已上报 */
+ 988   1      
+ 989   1          uint8 ev = 0;
+ 990   1          uint8 now;
+ 991   1      
+ 992   1          /* ---- K1 ---- */
+ 993   1          if(K1 == 0) { if(c1 < 3) c1++; } else { if(c1 > 0) c1--; }
+ 994   1          now = (c1 >= 2) ? 1 : 0;
+ 995   1          if(now && !s1)
+ 996   1          {
+ 997   2              s1 = 1; h1 = 0; l1 = 0;
+ 998   2          }
+ 999   1          else if(!now && s1)
+1000   1          {
+1001   2              s1 = 0;
+1002   2              if(!l1) ev |= KEY_K1_SHORT;
+1003   2          }
+1004   1          if(s1)
+1005   1          {
+1006   2              if(h1 < 1000) h1 += 5;
+1007   2              if(!l1 && h1 >= KEY_LONG_MS)
+1008   2              {
+1009   3                  l1 = 1;
+1010   3                  ev |= KEY_K1_LONG;
+1011   3              }
+1012   2          }
+1013   1      
+1014   1          /* ---- K2 ---- */
+1015   1          if(K2 == 0) { if(c2 < 3) c2++; } else { if(c2 > 0) c2--; }
+1016   1          now = (c2 >= 2) ? 1 : 0;
+1017   1          if(now && !s2)
+1018   1          {
+1019   2              s2 = 1; h2 = 0; l2 = 0;
+1020   2          }
+1021   1          else if(!now && s2)
+1022   1          {
+1023   2              s2 = 0;
+1024   2              if(!l2) ev |= KEY_K2_SHORT;
+1025   2          }
+1026   1          if(s2)
+1027   1          {
+1028   2              if(h2 < 1000) h2 += 5;
+1029   2              if(!l2 && h2 >= KEY_LONG_MS)
+1030   2              {
+1031   3                  l2 = 1;
+1032   3                  ev |= KEY_K2_LONG;
+1033   3              }
+1034   2          }
+1035   1      
+1036   1          return ev;
+1037   1      }
+1038          
+1039          /* ================================================================
+1040           * 参数存取：EEPROM 第 0 页，19 字节
+1041           *   [0] 0x5D  [1] LEVEL  [2] MOTOR  [3] STEER
+1042           *   [4..5] SPEED  [6..7] KP  [8..9] KD
+1043           *   [10] STOP  [11] RESUME  [12..13] CENTER
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 18  
+
+1044           *   [14] KI  [15] ROUTE  [16] DWELL  [17] STATION  [18] 校验和
+1045           * ================================================================ */
+1046          static uint8 cfg_checksum(uint8 *b)
+1047          {
+1048   1          uint8 i;
+1049   1          uint8 sum = 0;
+1050   1      
+1051   1          for(i = 1; i < (CFG_LEN - 1); i++)
+1052   1          {
+1053   2              sum += b[i];
+1054   2          }
+1055   1          return sum;
+1056   1      }
+1057          
+1058          static void cfg_defaults(void)
+1059          {
+1060   1          cfg_level      = DEF_LEVEL;
+1061   1          cfg_motor_sign = DEF_MOTOR_SIGN;
+1062   1          cfg_steer_sign = DEF_STEER_SIGN;
+1063   1          cfg_speed_base = DEF_SPEED_BASE;
+1064   1          cfg_kp         = DEF_KP;
+1065   1          cfg_ki         = DEF_KI;
+1066   1          cfg_kd         = DEF_KD;
+1067   1          cfg_stop_cm    = DEF_STOP_CM;
+1068   1          cfg_resume_cm  = DEF_RESUME_CM;
+1069   1          cfg_center_us  = DEF_CENTER_US;
+1070   1          cfg_track      = DEF_TRACK;
+1071   1          cfg_dwell_s    = DEF_DWELL_S;
+1072   1          cfg_station_en = DEF_STATION_EN;
+1073   1          track_apply(DEF_TRACK);         /* 默认参数与默认轨道保持一致 */
+1074   1      }
+1075          
+1076          static uint8 cfg_valid(uint8 *b)
+1077          {
+1078   1          uint16 v;
+1079   1      
+1080   1          if(b[0] != CFG_MAGIC) return 0;
+1081   1          if(b[14] > 50) return 0;
+1082   1          if(b[15] >= TRACK_COUNT) return 0;
+1083   1          if(b[16] > DWELL_MAX_S) return 0;       /* DWELL 0..120s */
+1084   1          if(b[17] > 1) return 0;                 /* STATION 0/1 */
+1085   1          if(b[18] != cfg_checksum(b)) return 0;
+1086   1          if(b[1] > 1 || b[2] > 1 || b[3] > 1) return 0;
+1087   1      
+1088   1          v = ((uint16)b[5] << 8) | b[4];
+1089   1          if(v < SPEED_MIN || v > 5000) return 0;
+1090   1      
+1091   1          v = ((uint16)b[7] << 8) | b[6];
+1092   1          if(v > 300) return 0;
+1093   1      
+1094   1          v = ((uint16)b[9] << 8) | b[8];
+1095   1          if(v > 200) return 0;
+1096   1      
+1097   1          if(b[10] < 5 || b[10] > 40) return 0;
+1098   1          if(b[11] <= b[10] || b[11] > 60) return 0;
+1099   1      
+1100   1          v = ((uint16)b[13] << 8) | b[12];
+1101   1          if(v < 1300 || v > 1700) return 0;
+1102   1      
+1103   1          return 1;
+1104   1      }
+1105          
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 19  
+
+1106          static void cfg_apply(uint8 *b)
+1107          {
+1108   1          cfg_level      = (b[1] != 0) ? 1 : 0;
+1109   1          cfg_motor_sign = (b[2] != 0) ? -1 : 1;
+1110   1          cfg_steer_sign = (b[3] != 0) ? -1 : 1;
+1111   1          cfg_speed_base = ((uint16)b[5] << 8) | b[4];
+1112   1          cfg_kp         = ((uint16)b[7] << 8) | b[6];
+1113   1          cfg_ki         = b[14];
+1114   1          cfg_kd         = ((uint16)b[9] << 8) | b[8];
+1115   1          cfg_stop_cm    = b[10];
+1116   1          cfg_resume_cm  = b[11];
+1117   1          cfg_center_us  = ((uint16)b[13] << 8) | b[12];
+1118   1          cfg_track      = b[15];
+1119   1          cfg_dwell_s    = b[16];
+1120   1          cfg_station_en = (b[17] != 0) ? 1 : 0;
+1121   1      }
+1122          
+1123          /* 从 EEPROM 读参数；校验失败则恢复默认值 */
+1124          void cfg_load(void)
+1125          {
+1126   1          uint8 b[CFG_LEN];
+1127   1      
+1128   1          iap_init();
+1129   1          iap_read_bytes(CFG_EEPROM_ADDR, b, CFG_LEN);
+1130   1          iap_idle();
+1131   1      
+1132   1          if(cfg_valid(b))
+1133   1          {
+1134   2              cfg_apply(b);
+1135   2          }
+1136   1          else
+1137   1          {
+1138   2              cfg_defaults();
+1139   2          }
+1140   1      }
+1141          
+1142          /* 把当前参数写入 EEPROM，返回 1 表示成功 */
+1143          uint8 cfg_save(void)
+1144          {
+1145   1          uint8 b[CFG_LEN];
+1146   1          uint8 i;
+1147   1          uint8 ok;
+1148   1          uint8 ea;
+1149   1      
+1150   1          b[0] = CFG_MAGIC;
+1151   1          b[1] = cfg_level;
+1152   1          b[2] = (cfg_motor_sign > 0) ? 0 : 1;
+1153   1          b[3] = (cfg_steer_sign > 0) ? 0 : 1;
+1154   1          b[4] = (uint8)(cfg_speed_base & 0xFF);
+1155   1          b[5] = (uint8)(cfg_speed_base >> 8);
+1156   1          b[6] = (uint8)(cfg_kp & 0xFF);
+1157   1          b[7] = (uint8)(cfg_kp >> 8);
+1158   1          b[8] = (uint8)(cfg_kd & 0xFF);
+1159   1          b[9] = (uint8)(cfg_kd >> 8);
+1160   1          b[10] = cfg_stop_cm;
+1161   1          b[11] = cfg_resume_cm;
+1162   1          b[12] = (uint8)(cfg_center_us & 0xFF);
+1163   1          b[13] = (uint8)(cfg_center_us >> 8);
+1164   1          b[14] = (uint8)cfg_ki;
+1165   1          b[15] = cfg_track;
+1166   1          b[16] = cfg_dwell_s;
+1167   1          b[17] = cfg_station_en;
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 20  
+
+1168   1          b[18] = 0;
+1169   1          b[18] = cfg_checksum(b);
+1170   1      
+1171   1          ea = EA;
+1172   1          EA = 0;                         /* 写 EEPROM 期间关中断，避免时序被打断 */
+1173   1          iap_init();
+1174   1          IAP_CONTR &= ~0x01;             /* 清上一次 IAP 错误标志 */
+1175   1          iap_erase_page(CFG_EEPROM_ADDR);
+1176   1          delay_ms(5);
+1177   1          for(i = 0; i < CFG_LEN; i++)    /* 逐字节写，字节之间留 1ms，避免写不进去 */
+1178   1          {
+1179   2              iap_write_bytes((uint16)(CFG_EEPROM_ADDR + i), &b[i], 1);
+1180   2              delay_ms(1);
+1181   2          }
+1182   1          delay_ms(5);
+1183   1          ok = (iap_get_cmd_state() == 0) ? 1 : 0;
+1184   1          iap_idle();
+1185   1          EA = ea;
+1186   1      
+1187   1          return ok;
+1188   1      }
+1189          
+1190          /* ================================================================
+1191           * 菜单：12 项，K1 换项/长按保存退出，K2 加减
+1192           * ================================================================ */
+1193          uint8 *menu_name(uint8 idx)
+1194          {
+1195   1          switch(idx)
+1196   1          {
+1197   2              case 0: return (uint8 *)"LEVEL";
+1198   2              case 1: return (uint8 *)"MOTOR";
+1199   2              case 2: return (uint8 *)"STEER";
+1200   2              case 3: return (uint8 *)"SPEED";
+1201   2              case 4: return (uint8 *)"KP";
+1202   2              case 5: return (uint8 *)"KI";
+1203   2              case 6: return (uint8 *)"KD";
+1204   2              case 7: return (uint8 *)"STOP";
+1205   2              case 8: return (uint8 *)"RESUME";
+1206   2              case 9: return (uint8 *)"CENTER";
+1207   2              case 10: return (uint8 *)"DWELL";
+1208   2              case 11: return (uint8 *)"STATION";
+1209   2              default: return (uint8 *)"?";
+1210   2          }
+1211   1      }
+1212          
+1213          int16 menu_get(void)
+1214          {
+1215   1          switch(menu_idx)
+1216   1          {
+1217   2              case 0: return (int16)cfg_level;
+1218   2              case 1: return (int16)cfg_motor_sign;
+1219   2              case 2: return (int16)cfg_steer_sign;
+1220   2              case 3: return (int16)cfg_speed_base;
+1221   2              case 4: return (int16)cfg_kp;
+1222   2              case 5: return (int16)cfg_ki;
+1223   2              case 6: return (int16)cfg_kd;
+1224   2              case 7: return (int16)cfg_stop_cm;
+1225   2              case 8: return (int16)cfg_resume_cm;
+1226   2              case 9: return (int16)cfg_center_us;
+1227   2              case 10: return (int16)cfg_dwell_s;
+1228   2              case 11: return (int16)cfg_station_en;
+1229   2              default: return 0;
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 21  
+
+1230   2          }
+1231   1      }
+1232          
+1233          void menu_set(int16 v)
+1234          {
+1235   1          switch(menu_idx)
+1236   1          {
+1237   2              case 0:
+1238   2                  cfg_level = (v != 0) ? 1 : 0;
+1239   2                  break;
+1240   2              case 1:
+1241   2                  cfg_motor_sign = (v < 0) ? -1 : 1;
+1242   2                  break;
+1243   2              case 2:
+1244   2                  cfg_steer_sign = (v < 0) ? -1 : 1;
+1245   2                  break;
+1246   2              case 3:
+1247   2                  cfg_speed_base = (uint16)v;
+1248   2                  break;
+1249   2              case 4:
+1250   2                  cfg_kp = (uint16)v;
+1251   2                  break;
+1252   2              case 5:
+1253   2                  cfg_ki = (uint16)v;
+1254   2                  break;
+1255   2              case 6:
+1256   2                  cfg_kd = (uint16)v;
+1257   2                  break;
+1258   2              case 7:
+1259   2                  cfg_stop_cm = (uint8)v;
+1260   2                  if(cfg_resume_cm <= cfg_stop_cm)
+1261   2                  {
+1262   3                      cfg_resume_cm = (uint8)(cfg_stop_cm + 1);
+1263   3                  }
+1264   2                  break;
+1265   2              case 8:
+1266   2                  cfg_resume_cm = (uint8)v;
+1267   2                  break;
+1268   2              case 9:
+1269   2                  cfg_center_us = (uint16)v;
+1270   2                  break;
+1271   2              case 10:
+1272   2                  cfg_dwell_s = (uint8)v;
+1273   2                  break;
+1274   2              case 11:
+1275   2                  cfg_station_en = (v != 0) ? 1 : 0;
+1276   2                  break;
+1277   2              default:
+1278   2                  break;
+1279   2          }
+1280   1      }
+1281          
+1282          void menu_step(int8 dir)
+1283          {
+1284   1          int16 v;
+1285   1          int16 lo;
+1286   1          int16 hi;
+1287   1          int16 st;
+1288   1      
+1289   1          v = menu_get();
+1290   1          st = 1;
+1291   1      
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 22  
+
+1292   1          switch(menu_idx)
+1293   1          {
+1294   2              case 0: lo = 0;    hi = 1;    st = 1;   break;   /* LEVEL 0/1 */
+1295   2              case 1: lo = -1;   hi = 1;    st = 2;   break;   /* MOTOR -1/+1 */
+1296   2              case 2: lo = -1;   hi = 1;    st = 2;   break;   /* STEER -1/+1 */
+1297   2              case 3: lo = 1600; hi = 5000; st = 200; break;   /* SPEED */
+1298   2              case 4: lo = 0;    hi = 300;  st = 10;  break;   /* KP */
+1299   2              case 5: lo = 0;    hi = 50;   st = 5;   break;   /* KI */
+1300   2              case 6: lo = 0;    hi = 200;  st = 10;  break;   /* KD */
+1301   2              case 7: lo = 5;    hi = 40;   st = 1;   break;   /* STOP */
+1302   2              case 8: lo = (int16)cfg_stop_cm + 1; hi = 60; st = 1; break; /* RESUME */
+1303   2              case 9: lo = 1300; hi = 1700; st = 10;  break;   /* CENTER */
+1304   2              case 10: lo = 0;   hi = DWELL_MAX_S; st = DWELL_STEP_S; break; /* DWELL，0=手动放行 */
+1305   2              case 11: lo = 0;   hi = 1;    st = 1;   break;   /* STATION 开/关 */
+1306   2              default: lo = 0; hi = 0; st = 1; break;
+1307   2          }
+1308   1      
+1309   1          if(dir > 0)
+1310   1          {
+1311   2              v += st;
+1312   2              if(v > hi) v = lo;
+1313   2          }
+1314   1          else
+1315   1          {
+1316   2              v -= st;
+1317   2              if(v < lo) v = hi;
+1318   2          }
+1319   1          menu_set(v);
+1320   1      }
+1321          
+1322          /* 用空格覆盖整行，避免旧字符残留 */
+1323          void oled_clear_line(uint8 y)
+1324          {
+1325   1          uint8 i;
+1326   1      
+1327   1          for(i = 0; i < 21; i++)
+1328   1          {
+1329   2              OLED_ShowChar((uint8)(i * 6), y, ' ', 12);
+1330   2          }
+1331   1      }
+1332          
+1333          void menu_draw_value(void)
+1334          {
+1335   1          int16 v;
+1336   1          uint16 n;
+1337   1          uint8 len;
+1338   1          uint8 x;
+1339   1      
+1340   1          v = menu_get();
+1341   1          oled_clear_line(12);
+1342   1          OLED_ShowString(0, 12, "VAL:", 12);
+1343   1      
+1344   1          if(menu_idx == 1 || menu_idx == 2)
+1345   1          {
+1346   2              OLED_ShowChar(24, 12, (v < 0) ? '-' : '+', 12);
+1347   2              OLED_ShowNum(30, 12, (uint32)((v < 0) ? -v : v), 1, 12);
+1348   2          }
+1349   1          else if(menu_idx == 11)
+1350   1          {
+1351   2              OLED_ShowString(24, 12, (v != 0) ? "ON " : "OFF", 12);
+1352   2          }
+1353   1          else
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 23  
+
+1354   1          {
+1355   2              n = (uint16)v;
+1356   2              len = 1;
+1357   2              if(n >= 1000) len = 4;
+1358   2              else if(n >= 100) len = 3;
+1359   2              else if(n >= 10) len = 2;
+1360   2      
+1361   2              OLED_ShowNum(24, 12, (uint32)n, len, 12);
+1362   2              x = (uint8)(24 + len * 6);
+1363   2      
+1364   2              if(menu_idx == 7 || menu_idx == 8)
+1365   2              {
+1366   3                  OLED_ShowString(x, 12, "cm", 12);
+1367   3              }
+1368   2              else if(menu_idx == 9)
+1369   2              {
+1370   3                  OLED_ShowString(x, 12, "us", 12);
+1371   3              }
+1372   2              else if(menu_idx == 10)
+1373   2              {
+1374   3                  OLED_ShowString(x, 12, "s", 12);
+1375   3              }
+1376   2          }
+1377   1      }
+1378          
+1379          void menu_draw_live(void)
+1380          {
+1381   1          uint8  i;
+1382   1          uint8  m;
+1383   1          u8     buf[8];
+1384   1          uint16 d;
+1385   1      
+1386   1          oled_clear_line(24);
+1387   1          d = g_distance;
+1388   1      
+1389   1          OLED_ShowString(0, 24, "D:", 12);
+1390   1          if(d > 500)
+1391   1          {
+1392   2              OLED_ShowString(18, 24, "---", 12);
+1393   2          }
+1394   1          else
+1395   1          {
+1396   2              OLED_ShowNum(18, 24, (uint32)d, 3, 12);
+1397   2          }
+1398   1      
+1399   1          OLED_ShowString(42, 24, "cm G:", 12);
+1400   1          m = track_mask();
+1401   1          for(i = 0; i < 5; i++)
+1402   1          {
+1403   2              buf[i] = (m & (uint8)(1 << i)) ? '1' : '0';
+1404   2          }
+1405   1          buf[5] = 0;
+1406   1          OLED_ShowString(66, 24, buf, 12);
+1407   1      }
+1408          
+1409          void menu_show_static(void)
+1410          {
+1411   1          OLED_Clear();
+1412   1          OLED_ShowString(0, 0, "SET ", 12);
+1413   1          OLED_ShowNum(24, 0, (uint32)(menu_idx + 1), 2, 12);
+1414   1          OLED_ShowString(36, 0, "/12 ", 12);
+1415   1          OLED_ShowString(60, 0, menu_name(menu_idx), 12);
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 24  
+
+1416   1      
+1417   1          OLED_ShowString(0, 36, "K2:+   HOLD K2:-", 12);
+1418   1          OLED_ShowString(0, 48, "K1:NEXT HOLD:SAVE", 12);
+1419   1      
+1420   1          menu_draw_value();
+1421   1          menu_draw_live();
+1422   1          OLED_Refresh();
+1423   1      }
+1424          
+1425          /* 进入参数菜单，从第一项开始显示 */
+1426          void menu_enter(void)
+1427          {
+1428   1          menu_mode = 1;
+1429   1          menu_idx = 0;
+1430   1          menu_show_static();
+1431   1      }
+1432          
+1433          /* 保存参数并退出菜单 */
+1434          void menu_exit_save(void)
+1435          {
+1436   1          uint8 ok;
+1437   1      
+1438   1          ok = cfg_save();
+1439   1          menu_mode = 0;
+1440   1      
+1441   1          OLED_Clear();
+1442   1          if(ok)
+1443   1          {
+1444   2              OLED_ShowString(0, 0, "SAVED OK", 12);
+1445   2          }
+1446   1          else
+1447   1          {
+1448   2              OLED_ShowString(0, 0, "SAVE FAIL", 12);
+1449   2          }
+1450   1          OLED_ShowString(0, 24, "K1: START", 12);
+1451   1          OLED_Refresh();
+1452   1          delay_ms(600);
+1453   1      }
+1454          
+1455          /* ================================================================
+1456           * 上电选择界面两步走：
+1457           *   ① 选赛道：K1 切 A INNER(内圈) / B OUTER(外圈)，K2 确认下一步
+1458           *   ② 选停车时间：K1 每次 +5 秒（超过 120 回到 0 = 手动放行），K2 确认开跑
+1459           *   任一步 15 秒无操作即沿用当前设置结束，避免答辩时卡在选单
+1460           * ================================================================ */
+1461          static void track_select_draw(uint8 sel)
+1462          {
+1463   1          OLED_Clear();
+1464   1          OLED_ShowString(0, 0, "1/2 ROUTE", 12);
+1465   1          OLED_ShowString(0, 16, (sel == 0) ? ">A INNER" : " A INNER", 12);
+1466   1          OLED_ShowString(0, 28, (sel == 1) ? ">B OUTER" : " B OUTER", 12);
+1467   1          OLED_ShowString(0, 44, "K1:NEXT K2:OK", 12);
+1468   1          OLED_Refresh();
+1469   1      }
+1470          
+1471          static void dwell_select_draw(uint8 sec)
+1472          {
+1473   1          OLED_Clear();
+1474   1          OLED_ShowString(0, 0, "2/2 DWELL", 12);
+1475   1          if(sec == 0)
+1476   1          {
+1477   2              OLED_ShowString(0, 16, "MANUAL", 12);
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 25  
+
+1478   2              OLED_ShowString(0, 28, "K2 RELEASE", 12);
+1479   2          }
+1480   1          else
+1481   1          {
+1482   2              OLED_ShowString(0, 16, "STOP ", 12);
+1483   2              OLED_ShowNum(36, 16, (uint32)sec, 3, 12);
+1484   2              OLED_ShowString(60, 16, "s", 12);
+1485   2              OLED_ShowString(0, 28, "WAIT ARM", 12);
+1486   2          }
+1487   1          OLED_ShowString(0, 44, "K1:+5s K2:OK", 12);
+1488   1          OLED_Refresh();
+1489   1      }
+1490          
+1491          void track_select(void)
+1492          {
+1493   1          uint8  sel;
+1494   1          uint8  sec;
+1495   1          uint8  ev;
+1496   1          uint8  ok;
+1497   1          uint8  changed;
+1498   1          uint8  step;
+1499   1          uint16 waited;
+1500   1          uint8  redraw;
+1501   1      
+1502   1          sel = cfg_track;
+1503   1          if(sel >= TRACK_COUNT) sel = 0;
+1504   1          sec = cfg_dwell_s;
+1505   1          if(sec > DWELL_MAX_S) sec = DWELL_MAX_S;
+1506   1      
+1507   1          step = 0;                   /* 0 = 选赛道，1 = 选停车时间 */
+1508   1          waited = 0;
+1509   1          redraw = 1;
+1510   1          ok = 1;
+1511   1      
+1512   1          while(1)
+1513   1          {
+1514   2              if(redraw)
+1515   2              {
+1516   3                  if(step == 0) track_select_draw(sel);
+1517   3                  else          dwell_select_draw(sec);
+1518   3                  redraw = 0;
+1519   3              }
+1520   2      
+1521   2              delay_ms(5);
+1522   2              waited += 5;
+1523   2              ev = key_events();
+1524   2      
+1525   2              if(step == 0)
+1526   2              {
+1527   3                  if((ev & KEY_K1_SHORT) || (ev & KEY_K1_LONG))
+1528   3                  {
+1529   4                      sel = (uint8)((sel + 1) % TRACK_COUNT);
+1530   4                      waited = 0;
+1531   4                      redraw = 1;
+1532   4                  }
+1533   3      
+1534   3                  if((ev & KEY_K2_SHORT) || (ev & KEY_K2_LONG))
+1535   3                  {
+1536   4                      step = 1;           /* 进第二步：设停车时间 */
+1537   4                      waited = 0;
+1538   4                      redraw = 1;
+1539   4                  }
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 26  
+
+1540   3              }
+1541   2              else
+1542   2              {
+1543   3                  if((ev & KEY_K1_SHORT) || (ev & KEY_K1_LONG))
+1544   3                  {
+1545   4                      sec = (uint8)(sec + DWELL_STEP_S);
+1546   4                      if(sec > DWELL_MAX_S) sec = 0;  /* 超过上限回 0 = 手动 */
+1547   4                      waited = 0;
+1548   4                      redraw = 1;
+1549   4                  }
+1550   3      
+1551   3                  if((ev & KEY_K2_SHORT) || (ev & KEY_K2_LONG))
+1552   3                  {
+1553   4                      break;              /* 确认，准备开跑 */
+1554   4                  }
+1555   3              }
+1556   2      
+1557   2              if(waited >= 15000)         /* 15 秒不按：沿用当前设置 */
+1558   2              {
+1559   3                  break;
+1560   3              }
+1561   2          }
+1562   1      
+1563   1          changed = 0;
+1564   1          if(sel != cfg_track)
+1565   1          {
+1566   2              cfg_track = sel;
+1567   2              track_apply(sel);
+1568   2              changed = 1;
+1569   2          }
+1570   1          if(sec != cfg_dwell_s)
+1571   1          {
+1572   2              cfg_dwell_s = sec;
+1573   2              changed = 1;
+1574   2          }
+1575   1          if(changed)
+1576   1          {
+1577   2              ok = cfg_save();        /* 只保存一次，赛道与停车时间一起进 EEPROM */
+1578   2          }
+1579   1      
+1580   1          OLED_Clear();
+1581   1          if(sel == 0)
+1582   1          {
+1583   2              OLED_ShowString(0, 0, "ROUTE: INNER", 12);
+1584   2          }
+1585   1          else
+1586   1          {
+1587   2              OLED_ShowString(0, 0, "ROUTE: OUTER", 12);
+1588   2          }
+1589   1          if(sec == 0)
+1590   1          {
+1591   2              OLED_ShowString(0, 16, "DWELL: MANUAL", 12);
+1592   2          }
+1593   1          else
+1594   1          {
+1595   2              OLED_ShowString(0, 16, "DWELL:", 12);
+1596   2              OLED_ShowNum(42, 16, (uint32)sec, 3, 12);
+1597   2              OLED_ShowString(66, 16, "s", 12);
+1598   2          }
+1599   1          if(ok)
+1600   1          {
+1601   2              OLED_ShowString(0, 28, "SAVED OK", 12);
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 27  
+
+1602   2          }
+1603   1          else
+1604   1          {
+1605   2              OLED_ShowString(0, 28, "SAVE FAIL", 12);
+1606   2          }
+1607   1          OLED_ShowString(0, 44, "K1: START", 12);
+1608   1          OLED_Refresh();
+1609   1          delay_ms(600);
+1610   1      }
+1611          
+1612          /* ================================================================
+1613           * OLED
+1614           * ================================================================ */
+1615          void oled_show(uint8 run)
+1616          {
+1617   1          uint8  m;
+1618   1          uint8  i;
+1619   1          u8     buf[8];
+1620   1          uint16 d;
+1621   1      
+1622   1          m = track_mask();
+1623   1          d = g_distance;
+1624   1      
+1625   1          if(run)
+1626   1          {
+1627   2              OLED_ShowString(0, 0, "RUN ", 12);
+1628   2          }
+1629   1          else
+1630   1          {
+1631   2              OLED_ShowString(0, 0, "STOP", 12);
+1632   2          }
+1633   1      
+1634   1          if(g_blocked)
+1635   1          {
+1636   2              OLED_ShowString(42, 0, "WAIT", 12);
+1637   2          }
+1638   1          else
+1639   1          {
+1640   2              OLED_ShowString(42, 0, "GO  ", 12);
+1641   2          }
+1642   1          /* 路径：A = 内圈（小环），B = 外圈（大环），与上电选择界面保持一致 */
+1643   1          OLED_ShowString(84, 0, (cur_track == 0) ? "R:A" : "R:B", 12);
+1644   1      
+1645   1          OLED_ShowString(0, 12, "D:", 12);
+1646   1          if(d > 500)
+1647   1          {
+1648   2              OLED_ShowString(18, 12, "---", 12);
+1649   2          }
+1650   1          else
+1651   1          {
+1652   2              OLED_ShowNum(18, 12, (uint32)d, 3, 12);
+1653   2          }
+1654   1          OLED_ShowString(42, 12, "cm", 12);
+1655   1          /* 已停靠站点数，答辩演示时能直接看到循环次数 */
+1656   1          if(cfg_station_en)
+1657   1          {
+1658   2              OLED_ShowString(66, 12, "S:", 12);
+1659   2              OLED_ShowNum(78, 12, (uint32)g_station_cnt, 2, 12);
+1660   2          }
+1661   1          else
+1662   1          {
+1663   2              OLED_ShowString(66, 12, "S--", 12);
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 28  
+
+1664   2          }
+1665   1      
+1666   1          buf[0] = 'G';
+1667   1          buf[1] = ':';
+1668   1          for(i = 0; i < 5; i++)
+1669   1          {
+1670   2              buf[2 + i] = (m & (uint8)(1 << i)) ? '1' : '0';
+1671   2          }
+1672   1          buf[7] = 0;
+1673   1          OLED_ShowString(0, 24, buf, 12);
+1674   1      
+1675   1          OLED_ShowString(0, 36, "K1:RUN K1H:SET", 12);
+1676   1          OLED_ShowString(0, 48, "K2H:ROUTE", 12);
+1677   1      
+1678   1          OLED_Refresh();
+1679   1      }
+1680          
+1681          /* 站点停车（装卸货）界面，left_s = 剩余秒数，0xFFFF 表示等 K2 手动放行 */
+1682          void oled_show_dwell(uint16 left_s)
+1683          {
+1684   1          OLED_Clear();
+1685   1          OLED_ShowString(0, 0, "LOADING", 12);
+1686   1          OLED_ShowString(0, 12, "STATION", 12);
+1687   1          OLED_ShowNum(48, 12, (uint32)g_station_cnt, 2, 12);
+1688   1      
+1689   1          if(left_s == 0xFFFF)
+1690   1          {
+1691   2              OLED_ShowString(0, 24, "K2: RELEASE", 12);
+1692   2          }
+1693   1          else
+1694   1          {
+1695   2              /* 显示剩余秒，3 位数够到 120 秒 */
+1696   2              OLED_ShowString(0, 24, "NEXT IN ", 12);
+1697   2              OLED_ShowNum(48, 24, (uint32)left_s, 3, 12);
+1698   2              OLED_ShowString(66, 24, "s", 12);
+1699   2          }
+1700   1      
+1701   1          OLED_ShowString(0, 36, "CAR READY", 12);   /* 同时 P2.2 输出高电平给机械臂 */
+1702   1          OLED_ShowString(0, 48, "K1H:SET", 12);
+1703   1          OLED_Refresh();
+1704   1      }
+1705          
+1706          /* ================================================================
+1707           * 主函数
+1708           * ================================================================ */
+1709          void main(void)
+1710          {
+1711   1          uint16 now_ms = 0;
+1712   1          uint16 t_ctrl = 0;
+1713   1          uint16 t_sample = 0;
+1714   1          uint16 t_ui = 0;
+1715   1          uint16 t_dwell = 0;             /* 站点等待里 1 秒节拍 */
+1716   1          uint16 dwell_s = 0;             /* 本站已等待的秒数（秒计数，
+1717   1                                           * 不用 秒数*1000 的毫秒差，避免
+1718   1                                           * 停车时间 >65 秒时 uint16 溢出） */
+1719   1      
+1720   1          uint8 run = 0;                  /* 上电先 STOP，按 K1 启动，测试更安全 */
+1721   1          uint8 dwell = 0;                /* 1 = 已在站点停稳，正在装卸货 */
+1722   1          uint8 ev;
+1723   1      
+1724   1          board_init();
+1725   1          cfg_load();                     /* 先从 EEPROM 读参数，无效则用默认值 */
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 29  
+
+1726   1      
+1727   1          motor_init();
+1728   1          servo_init();
+1729   1          track_init();
+1730   1          hcsr04_init();
+1731   1      
+1732   1          P3M0 |= 0x20;                   /* LED = P3.5 推挽 */
+1733   1          P3M1 &= ~0x20;
+1734   1          LED = 1;                        /* 低电平亮，先灭 */
+1735   1      
+1736   1          STATION_OUT_M0 |= STATION_OUT_MASK;   /* 到位信号脚设推挽输出 */
+1737   1          STATION_OUT_M1 &= (uint8)~STATION_OUT_MASK;
+1738   1          STATION_OUT = 0;
+1739   1      
+1740   1          OLED_Init1();
+1741   1          OLED_ColorTurn(0);
+1742   1          OLED_DisplayTurn(0);
+1743   1          track_select();                 /* 上电两步选：先内/外圈，再停车时间 */
+1744   1          cur_track = cfg_track;          /* 交替从选定这一圈开始 */
+1745   1          oled_show(0);
+1746   1          delay_ms(300);
+1747   1      
+1748   1          while(1)
+1749   1          {
+1750   2              delay_ms(5);
+1751   2              now_ms += 5;
+1752   2      
+1753   2              ev = key_events();
+1754   2      
+1755   2              /* STOP 状态长按 K2：不重启也能重新选路径 */
+1756   2              if(!menu_mode && !run && !dwell && (ev & KEY_K2_LONG))
+1757   2              {
+1758   3                  track_select();
+1759   3                  cur_track = cfg_track;      /* 重选后从新轨道开始交替 */
+1760   3                  oled_show(0);
+1761   3                  continue;
+1762   3              }
+1763   2      
+1764   2              /* ---------------- 参数菜单 ---------------- */
+1765   2              if(menu_mode)
+1766   2              {
+1767   3                  if(ev & KEY_K1_LONG)
+1768   3                  {
+1769   4                      menu_exit_save();
+1770   4                      run = 0;
+1771   4                  }
+1772   3                  else
+1773   3                  {
+1774   4                      if(ev & KEY_K1_SHORT)
+1775   4                      {
+1776   5                          menu_idx++;
+1777   5                          if(menu_idx >= MENU_CNT) menu_idx = 0;
+1778   5                          menu_show_static();
+1779   5                      }
+1780   4                      if(ev & KEY_K2_SHORT)
+1781   4                      {
+1782   5                          menu_step(1);
+1783   5                          menu_draw_value();
+1784   5                          OLED_Refresh();
+1785   5                      }
+1786   4                      if(ev & KEY_K2_LONG)
+1787   4                      {
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 30  
+
+1788   5                          menu_step(-1);
+1789   5                          menu_draw_value();
+1790   5                          OLED_Refresh();
+1791   5                      }
+1792   4                  }
+1793   3      
+1794   3                  /* 菜单里仍然测距，D 值可实时看，方便标定 STOP/RESUME */
+1795   3                  if((uint16)(now_ms - t_sample) >= AVOID_PERIOD_MS)
+1796   3                  {
+1797   4                      t_sample = now_ms;
+1798   4                      avoid_poll();
+1799   4                  }
+1800   3                  if((uint16)(now_ms - t_ui) >= 200)
+1801   3                  {
+1802   4                      t_ui = now_ms;
+1803   4                      if(menu_mode)
+1804   4                      {
+1805   5                          menu_draw_live();
+1806   5                          OLED_Refresh();
+1807   5                      }
+1808   4                  }
+1809   3      
+1810   3                  motor_set(0);
+1811   3                  servo_set(cfg_center_us);
+1812   3                  LED = 1;
+1813   3                  continue;
+1814   3              }
+1815   2      
+1816   2              /* ---------------- 站点停靠：装卸货等待（指导书流水线） ---------------- */
+1817   2              if(dwell)
+1818   2              {
+1819   3                  motor_set(0);
+1820   3                  servo_set(cfg_center_us);
+1821   3                  STATION_OUT = 1;                    /* 高电平告诉机械臂：车已到位 */
+1822   3                  LED = (uint8)((now_ms / 300) & 1);  /* 慢闪，表示等待装卸 */
+1823   3      
+1824   3                  /* 秒计数，1 秒一格，停车时间再长也不会溢出 */
+1825   3                  if((uint16)(now_ms - t_dwell) >= 1000)
+1826   3                  {
+1827   4                      t_dwell += 1000;
+1828   4                      if(dwell_s < 60000) dwell_s++;
+1829   4                  }
+1830   3      
+1831   3                  if(ev & KEY_K1_LONG)                /* 等待中也能进菜单改参数 */
+1832   3                  {
+1833   4                      dwell = 0;
+1834   4                      STATION_OUT = 0;
+1835   4                      LED = 1;
+1836   4                      menu_enter();
+1837   4                      continue;
+1838   4                  }
+1839   3      
+1840   3                  if(ev & KEY_K1_SHORT)               /* 想中断本次运货：按 K1 回 STOP */
+1841   3                  {
+1842   4                      dwell = 0;
+1843   4                      run = 0;
+1844   4                      STATION_OUT = 0;
+1845   4                      LED = 1;
+1846   4                      oled_show(0);
+1847   4                      continue;
+1848   4                  }
+1849   3      
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 31  
+
+1850   3                  if(cfg_dwell_s == 0)
+1851   3                  {
+1852   4                      if(ev & KEY_K2_SHORT)           /* 手动放行：装好货按 K2 */
+1853   4                      {
+1854   5                          dwell = 0;
+1855   5                          route_next_lap();           /* 放行即换另一圈 */
+1856   5                          STATION_OUT = 0;
+1857   5                          LED = 1;
+1858   5                      }
+1859   4                  }
+1860   3                  else if(dwell_s >= (uint16)cfg_dwell_s)
+1861   3                  {
+1862   4                      dwell = 0;                      /* 定时到，自动继续运货 */
+1863   4                      route_next_lap();               /* 放行即换另一圈 */
+1864   4                      STATION_OUT = 0;
+1865   4                      LED = 1;
+1866   4                  }
+1867   3      
+1868   3                  if((uint16)(now_ms - t_sample) >= AVOID_PERIOD_MS)
+1869   3                  {
+1870   4                      t_sample = now_ms;
+1871   4                      avoid_poll();
+1872   4                  }
+1873   3      
+1874   3                  if((uint16)(now_ms - t_ui) >= 200)
+1875   3                  {
+1876   4                      t_ui = now_ms;
+1877   4                      if(cfg_dwell_s == 0)
+1878   4                      {
+1879   5                          oled_show_dwell(0xFFFF);
+1880   5                      }
+1881   4                      else
+1882   4                      {
+1883   5                          oled_show_dwell((cfg_dwell_s > dwell_s)
+1884   5                                          ? (uint16)(cfg_dwell_s - dwell_s) : 0);
+1885   5                      }
+1886   4                  }
+1887   3                  continue;
+1888   3              }
+1889   2      
+1890   2              /* ---------------- 正常运行 ---------------- */
+1891   2              if(ev & KEY_K1_SHORT)
+1892   2              {
+1893   3                  run = (uint8)(!run);
+1894   3                  if(run)
+1895   3                  {
+1896   4                      /* 每次启动都从选定轨道开始，并把该圈参数装回来
+1897   4                       * （上一轮交替可能停在内圈，参数也被换成了内圈的） */
+1898   4                      if(cur_track != cfg_track)
+1899   4                      {
+1900   5                          cur_track = cfg_track;
+1901   5                          track_apply(cur_track);
+1902   5                      }
+1903   4                      track_start_reset();    /* 每次启动重新给一次切点选择机会 */
+1904   4                  }
+1905   3              }
+1906   2              if(ev & KEY_K1_LONG)
+1907   2              {
+1908   3                  run = 0;
+1909   3                  motor_set(0);
+1910   3                  servo_set(cfg_center_us);
+1911   3                  LED = 1;
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 32  
+
+1912   3                  menu_enter();
+1913   3                  continue;
+1914   3              }
+1915   2      
+1916   2              /* 60ms 测一次正前方；STOP 状态也测，OLED 才有 D 值可看 */
+1917   2              if((uint16)(now_ms - t_sample) >= AVOID_PERIOD_MS)
+1918   2              {
+1919   3                  t_sample = now_ms;
+1920   3                  avoid_poll();
+1921   3              }
+1922   2      
+1923   2              if(run)
+1924   2              {
+1925   3                  if(avoid_blocked())
+1926   3                  {
+1927   4                      motor_set(0);       /* 刹车等待 */
+1928   4                      LED = 0;            /* 报警灯亮 */
+1929   4                  }
+1930   3                  else
+1931   3                  {
+1932   4                      LED = 1;
+1933   4                      /* 5ms 一次循迹控制 */
+1934   4                      if((uint16)(now_ms - t_ctrl) >= 5)
+1935   4                      {
+1936   5                          t_ctrl = now_ms;
+1937   5                          station_poll();             /* 先判站点，用上一周期的五路采样 */
+1938   5                          track_control();
+1939   5      
+1940   5                          if(g_station_hit)           /* 刚跨过站点标记线，就地停车装卸 */
+1941   5                          {
+1942   6                              g_station_hit = 0;
+1943   6                              motor_set(0);
+1944   6                              servo_set(cfg_center_us);
+1945   6                              dwell = 1;
+1946   6                              dwell_s = 0;            /* 本站等待秒数清零 */
+1947   6                              t_dwell = now_ms;
+1948   6                              LED = 0;
+1949   6                              continue;
+1950   6                          }
+1951   5                      }
+1952   4                  }
+1953   3              }
+1954   2              else
+1955   2              {
+1956   3                  motor_set(0);
+1957   3                  servo_set(cfg_center_us);
+1958   3                  LED = 1;
+1959   3              }
+1960   2      
+1961   2              /* 200ms 刷一次屏，避免 OLED 的 20ms 刷新拖慢控制 */
+1962   2              if((uint16)(now_ms - t_ui) >= 200)
+1963   2              {
+1964   3                  t_ui = now_ms;
+1965   3                  oled_show(run);
+1966   3              }
+1967   2          }
+1968   1      }
+1969          
+1970          
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+C51 COMPILER V9.57.0.0   MAIN                                                              12/09/2026 10:02:33 PAGE 33  
+
+   CODE SIZE        =  12165    ----
+   CONSTANT SIZE    =    441    ----
+   XDATA SIZE       =    284    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =   ----    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

@@ -1,0 +1,398 @@
+C51 COMPILER V9.57.0.0   SEEKFREE_MPU6050                                                  12/09/2026 10:01:56 PAGE 1   
+
+
+C51 COMPILER V9.57.0.0, COMPILATION OF MODULE SEEKFREE_MPU6050
+OBJECT MODULE PLACED IN .\Out_File\SEEKFREE_MPU6050.obj
+COMPILER INVOKED BY: d:\Keil_v5\C51\BIN\C51.EXE ..\..\Libraries\seekfree_peripheral\SEEKFREE_MPU6050.c LARGE OMF2 OPTIMI
+                    -ZE(0,SPEED) BROWSE INCDIR(..\..\Libraries\libraries;..\..\Libraries\seekfree_libraries;..\..\Libraries\seekfree_peripher
+                    -al;..\USER\inc;..\USER\src;..\CODE;..\..\Libraries\seekfree_components) DEBUG PRINT(.\Out_File\SEEKFREE_MPU6050.lst) TAB
+                    -S(2) OBJECT(.\Out_File\SEEKFREE_MPU6050.obj)
+
+line level    source
+
+   1          /*********************************************************************************************************
+             -************
+   2           * COPYRIGHT NOTICE
+   3           * Copyright (c) 2018,逐飞科技
+   4           * All rights reserved.
+   5           * 技术讨论QQ群：一群：179029047(已满)  二群：244861897
+   6           *
+   7           * 以下所有内容版权均属逐飞科技所有，未经允许不得用于商业用途，
+   8           * 欢迎各位使用并传播本程序，修改内容时必须保留逐飞科技的版权声明。
+   9           *
+  10           * @file          MPU6050
+  11           * @company       成都逐飞科技有限公司
+  12           * @author        逐飞科技(QQ3184284598)
+  13           * @version       查看doc内version文件 版本说明
+  14           * @Taobao      https://seekfree.taobao.com/
+  15           * @date          2019-04-30
+  16           * @note    
+  17                    接线定义：
+  18                    ------------------------------------ 
+  19                      软件IIC
+  20                                  SCL                 查看SEEKFREE_IIC文件内的SEEKFREE_SCL宏定义
+  21                      SDA                 查看SEEKFREE_IIC文件内的SEEKFREE_SDA宏定义
+  22                    ------------------------------------ 
+  23           *********************************************************************************************************
+             -***********/
+  24          
+  25          
+  26          
+  27          #include "SEEKFREE_MPU6050.h"
+  28          #include "zf_delay.h"
+  29          
+  30          
+  31          int16 mpu6050_gyro_x,mpu6050_gyro_y,mpu6050_gyro_z;
+  32          int16 mpu6050_acc_x,mpu6050_acc_y,mpu6050_acc_z;
+  33          
+  34          
+  35          #define GET_MPU6050_SDA         MPU6050_SDA_PIN
+  36          #define MPU6050_SCL_LOW()           MPU6050_SCL_PIN = 0   //IO口输出低电平
+  37          #define MPU6050_SCL_HIGH()          MPU6050_SCL_PIN = 1   //IO口输出高电平  
+  38          #define MPU6050_SDA_LOW()           MPU6050_SDA_PIN = 0   //IO口输出低电平
+  39          #define MPU6050_SDA_HIGH()          MPU6050_SDA_PIN = 1   //IO口输出高电平
+  40          
+  41          #define ack 1      //主应答
+  42          #define no_ack 0   //从应答 
+  43          
+  44          //--------------------------------------------------------------------------------------------------------
+             ------------
+  45          //  @brief      模拟IIC延时
+  46          //  @return     void            
+  47          //  @since      v1.0
+  48          //  Sample usage:       如果IIC通讯失败可以尝试增加j的值
+  49          //--------------------------------------------------------------------------------------------------------
+C51 COMPILER V9.57.0.0   SEEKFREE_MPU6050                                                  12/09/2026 10:01:56 PAGE 2   
+
+             ------------
+  50          static void mpu6050_simiic_delay(void)
+  51          {
+  52   1          uint16 j=MPU6050_IIC_DELAY;   
+  53   1        while(j--);
+  54   1      }
+  55          
+  56          //内部使用，用户无需调用
+  57          static void mpu6050_simiic_start(void)
+  58          {
+  59   1        MPU6050_SDA_HIGH();
+  60   1        MPU6050_SCL_HIGH();
+  61   1        mpu6050_simiic_delay();
+  62   1        MPU6050_SDA_LOW();
+  63   1        mpu6050_simiic_delay();
+  64   1        MPU6050_SCL_LOW();
+  65   1      }
+  66          
+  67          //内部使用，用户无需调用
+  68          static void mpu6050_simiic_stop(void)
+  69          {
+  70   1        MPU6050_SDA_LOW();
+  71   1        MPU6050_SCL_LOW();
+  72   1        mpu6050_simiic_delay();
+  73   1        MPU6050_SCL_HIGH();
+  74   1        mpu6050_simiic_delay();
+  75   1        MPU6050_SDA_HIGH();
+  76   1        mpu6050_simiic_delay();
+  77   1      }
+  78          
+  79          //主应答(包含ack:SDA=0和no_ack:SDA=0)
+  80          //内部使用，用户无需调用
+  81          static void mpu6050_simiic_sendack(unsigned char ack_dat)
+  82          {
+  83   1          MPU6050_SCL_LOW();
+  84   1        mpu6050_simiic_delay();
+  85   1        if(ack_dat) MPU6050_SDA_LOW();
+  86   1          else      MPU6050_SDA_HIGH();
+  87   1      
+  88   1          MPU6050_SCL_HIGH();
+  89   1          mpu6050_simiic_delay();
+  90   1          MPU6050_SCL_LOW();
+  91   1          mpu6050_simiic_delay();
+  92   1      }
+  93          
+  94          
+  95          static int mpu6050_sccb_waitack(void)
+  96          {
+  97   1          MPU6050_SCL_LOW();
+  98   1      
+  99   1        mpu6050_simiic_delay();
+ 100   1        
+ 101   1        MPU6050_SCL_HIGH();
+ 102   1          mpu6050_simiic_delay();
+ 103   1        
+ 104   1          if(GET_MPU6050_SDA)           //应答为高电平，异常，通信失败
+ 105   1          {
+ 106   2      
+ 107   2              MPU6050_SCL_LOW();
+ 108   2              return 0;
+ 109   2          }
+ 110   1      
+C51 COMPILER V9.57.0.0   SEEKFREE_MPU6050                                                  12/09/2026 10:01:56 PAGE 3   
+
+ 111   1          MPU6050_SCL_LOW();
+ 112   1        mpu6050_simiic_delay();
+ 113   1          return 1;
+ 114   1      }
+ 115          
+ 116          //字节发送程序
+ 117          //发送c(可以是数据也可是地址)，送完后接收从应答
+ 118          //不考虑从应答位
+ 119          //内部使用，用户无需调用
+ 120          static void mpu6050_send_ch(uint8 c)
+ 121          {
+ 122   1        uint8 i = 8;
+ 123   1          while(i--)
+ 124   1          {
+ 125   2              if(c & 0x80)  MPU6050_SDA_HIGH();//SDA 输出数据
+ 126   2              else      MPU6050_SDA_LOW();
+ 127   2              c <<= 1;
+ 128   2              mpu6050_simiic_delay();
+ 129   2              MPU6050_SCL_HIGH();                //SCL 拉高，采集信号
+ 130   2              mpu6050_simiic_delay();
+ 131   2              MPU6050_SCL_LOW();                //SCL 时钟线拉低
+ 132   2          }
+ 133   1        mpu6050_sccb_waitack();
+ 134   1      }
+ 135          
+ 136          
+ 137          //字节接收程序
+ 138          //接收器件传来的数据，此程序应配合|主应答函数|使用
+ 139          //内部使用，用户无需调用
+ 140          static uint8 mpu6050_read_ch(uint8 ack_x)
+ 141          {
+ 142   1          uint8 i;
+ 143   1          uint8 c;
+ 144   1          c=0;
+ 145   1          MPU6050_SCL_LOW();
+ 146   1          mpu6050_simiic_delay();
+ 147   1          MPU6050_SDA_HIGH();             
+ 148   1      
+ 149   1          for(i=0;i<8;i++)
+ 150   1          {
+ 151   2              mpu6050_simiic_delay();
+ 152   2              MPU6050_SCL_LOW();         //置时钟线为低，准备接收数据位
+ 153   2              mpu6050_simiic_delay();
+ 154   2              MPU6050_SCL_HIGH();         //置时钟线为高，使数据线上数据有效
+ 155   2              mpu6050_simiic_delay();
+ 156   2              c<<=1;
+ 157   2              if(GET_MPU6050_SDA) 
+ 158   2              {
+ 159   3                  c+=1;   //读数据位，将接收的数据存c
+ 160   3              }
+ 161   2          }
+ 162   1      
+ 163   1        MPU6050_SCL_LOW();
+ 164   1        mpu6050_simiic_delay();
+ 165   1        mpu6050_simiic_sendack(ack_x);
+ 166   1        
+ 167   1          return c;
+ 168   1      }
+ 169          
+ 170          
+ 171          //--------------------------------------------------------------------------------------------------------
+             ------------
+C51 COMPILER V9.57.0.0   SEEKFREE_MPU6050                                                  12/09/2026 10:01:56 PAGE 4   
+
+ 172          //  @brief      模拟IIC写数据到设备寄存器函数
+ 173          //  @param      dev_add     设备地址(低七位地址)
+ 174          //  @param      reg       寄存器地址
+ 175          //  @param      dat       写入的数据
+ 176          //  @return     void            
+ 177          //  @since      v1.0
+ 178          //  Sample usage:       
+ 179          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 180          static void mpu6050_simiic_write_reg(uint8 dev_add, uint8 reg, uint8 dat)
+ 181          {
+ 182   1        mpu6050_simiic_start();
+ 183   1          mpu6050_send_ch( (dev_add<<1) | 0x00);   //发送器件地址加写位
+ 184   1        mpu6050_send_ch( reg );            //发送从机寄存器地址
+ 185   1        mpu6050_send_ch( dat );            //发送需要写入的数据
+ 186   1        mpu6050_simiic_stop();
+ 187   1      }
+ 188          
+ 189          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 190          //  @brief      模拟IIC从设备寄存器读取数据
+ 191          //  @param      dev_add     设备地址(低七位地址)
+ 192          //  @param      reg       寄存器地址
+ 193          //  @param      type      选择通信方式是IIC  还是 SCCB
+ 194          //  @return     uint8     返回寄存器的数据      
+ 195          //  @since      v1.0
+ 196          //  Sample usage:       
+ 197          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 198          uint8 mpu6050_simiic_read_reg(uint8 dev_add, uint8 reg)
+ 199          {
+ 200   1        uint8 dat;
+ 201   1        mpu6050_simiic_start();
+ 202   1          mpu6050_send_ch( (dev_add<<1) | 0x00);  //发送器件地址加写位
+ 203   1        mpu6050_send_ch( reg );           //发送从机寄存器地址
+ 204   1      
+ 205   1        
+ 206   1        mpu6050_simiic_start();
+ 207   1        mpu6050_send_ch( (dev_add<<1) | 0x01);  //发送器件地址加读位
+ 208   1        dat = mpu6050_read_ch(no_ack);          //读取数据
+ 209   1        mpu6050_simiic_stop();
+ 210   1        
+ 211   1        return dat;
+ 212   1      }
+ 213          
+ 214          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 215          //  @brief      模拟IIC读取多字节数据
+ 216          //  @param      dev_add     设备地址(低七位地址)
+ 217          //  @param      reg       寄存器地址
+ 218          //  @param      dat_add     数据保存的地址指针
+ 219          //  @param      num       读取字节数量
+ 220          //  @param      type      选择通信方式是IIC  还是 SCCB
+ 221          //  @return     uint8     返回寄存器的数据      
+ 222          //  @since      v1.0
+ 223          //  Sample usage:       
+ 224          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 225          void mpu6050_simiic_read_regs(uint8 dev_add, uint8 reg, uint8 *dat_add, uint8 num)
+ 226          {
+ 227   1        mpu6050_simiic_start();
+ 228   1          mpu6050_send_ch( (dev_add<<1) | 0x00);  //发送器件地址加写位
+C51 COMPILER V9.57.0.0   SEEKFREE_MPU6050                                                  12/09/2026 10:01:56 PAGE 5   
+
+ 229   1        mpu6050_send_ch( reg );           //发送从机寄存器地址
+ 230   1      
+ 231   1        
+ 232   1        mpu6050_simiic_start();
+ 233   1        mpu6050_send_ch( (dev_add<<1) | 0x01);  //发送器件地址加读位
+ 234   1          while(--num)
+ 235   1          {
+ 236   2              *dat_add = mpu6050_read_ch(ack); //读取数据
+ 237   2              dat_add++;
+ 238   2          }
+ 239   1          *dat_add = mpu6050_read_ch(no_ack); //读取数据
+ 240   1        mpu6050_simiic_stop();
+ 241   1      }
+ 242          
+ 243          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 244          //  @brief      MPU6050自检函数
+ 245          //  @param      NULL
+ 246          //  @return     void          
+ 247          //  @since      v1.0
+ 248          //  Sample usage:       
+ 249          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 250          static uint8 mpu6050_self1_check(void)
+ 251          {
+ 252   1          mpu6050_simiic_write_reg(MPU6050_DEV_ADDR, PWR_MGMT_1, 0x00); //解除休眠状态
+ 253   1          mpu6050_simiic_write_reg(MPU6050_DEV_ADDR, SMPLRT_DIV, 0x07);   //125HZ采样率
+ 254   1          if(0x07 != mpu6050_simiic_read_reg(MPU6050_DEV_ADDR, SMPLRT_DIV))
+ 255   1          {
+ 256   2          printf("mpu6050 init error.\r\n");
+ 257   2          return 1;
+ 258   2              //卡在这里原因有以下几点
+ 259   2              //1 MPU6050坏了，如果是新的这样的概率极低
+ 260   2              //2 接线错误或者没有接好
+ 261   2              //3 可能你需要外接上拉电阻，上拉到3.3V
+ 262   2          //4 可能没有调用模拟IIC的初始化函数
+ 263   2          }
+ 264   1      
+ 265   1        return 0;
+ 266   1      
+ 267   1      }
+ 268          
+ 269          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 270          //  @brief      初始化MPU6050
+ 271          //  @param      NULL
+ 272          //  @return     void          
+ 273          //  @since      v1.0
+ 274          //  Sample usage:       
+ 275          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 276          uint8 mpu6050_init(void)
+ 277          {
+ 278   1          delay_ms(100);                                   //上电延时
+ 279   1      
+ 280   1          if(mpu6050_self1_check())
+ 281   1        {
+ 282   2          return 1;
+ 283   2        }
+ 284   1          mpu6050_simiic_write_reg(MPU6050_DEV_ADDR, PWR_MGMT_1, 0x00); //解除休眠状态
+ 285   1          mpu6050_simiic_write_reg(MPU6050_DEV_ADDR, SMPLRT_DIV, 0x07);   //125HZ采样率
+ 286   1          mpu6050_simiic_write_reg(MPU6050_DEV_ADDR, MPU6050_CONFIG, 0x04);       //
+C51 COMPILER V9.57.0.0   SEEKFREE_MPU6050                                                  12/09/2026 10:01:56 PAGE 6   
+
+ 287   1          mpu6050_simiic_write_reg(MPU6050_DEV_ADDR, GYRO_CONFIG, 0x18);  //2000
+ 288   1          mpu6050_simiic_write_reg(MPU6050_DEV_ADDR, ACCEL_CONFIG, 0x10); //8g
+ 289   1        mpu6050_simiic_write_reg(MPU6050_DEV_ADDR, User_Control, 0x00);
+ 290   1          mpu6050_simiic_write_reg(MPU6050_DEV_ADDR, INT_PIN_CFG, 0x02);
+ 291   1        return 0;
+ 292   1      }
+ 293          
+ 294          
+ 295          
+ 296          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 297          //  @brief      获取MPU6050加速度计数据
+ 298          //  @param      NULL
+ 299          //  @return     void
+ 300          //  @since      v1.0
+ 301          //  Sample usage:       执行该函数后，直接查看对应的变量即可
+ 302          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 303          void mpu6050_get_accdata(void)
+ 304          {
+ 305   1          uint8 dat[6];
+ 306   1      
+ 307   1          mpu6050_simiic_read_regs(MPU6050_DEV_ADDR, ACCEL_XOUT_H, dat, 6);  
+ 308   1          mpu6050_acc_x = (int16)(((uint16)dat[0]<<8 | dat[1]));
+ 309   1          mpu6050_acc_y = (int16)(((uint16)dat[2]<<8 | dat[3]));
+ 310   1          mpu6050_acc_z = (int16)(((uint16)dat[4]<<8 | dat[5]));
+ 311   1      }
+ 312          
+ 313          
+ 314          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 315          //  @brief      获取MPU6050陀螺仪数据
+ 316          //  @param      NULL
+ 317          //  @return     void
+ 318          //  @since      v1.0
+ 319          //  Sample usage:       执行该函数后，直接查看对应的变量即可
+ 320          //--------------------------------------------------------------------------------------------------------
+             ------------
+ 321          void mpu6050_get_gyro(void)
+ 322          {
+ 323   1          uint8 dat[6];
+ 324   1      
+ 325   1          mpu6050_simiic_read_regs(MPU6050_DEV_ADDR, GYRO_XOUT_H, dat, 6);  
+ 326   1          mpu6050_gyro_x = (int16)(((uint16)dat[0]<<8 | dat[1]));
+ 327   1          mpu6050_gyro_y = (int16)(((uint16)dat[2]<<8 | dat[3]));
+ 328   1          mpu6050_gyro_z = (int16)(((uint16)dat[4]<<8 | dat[5]));
+ 329   1      }
+ 330          
+ 331          
+ 332          
+ 333          
+ 334          
+ 335          
+ 336          
+ 337          
+ 338          
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =    897    ----
+   CONSTANT SIZE    =     22    ----
+   XDATA SIZE       =     44    ----
+C51 COMPILER V9.57.0.0   SEEKFREE_MPU6050                                                  12/09/2026 10:01:56 PAGE 7   
+
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----    ----
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+   EDATA SIZE       =   ----    ----
+   HDATA SIZE       =   ----    ----
+   XDATA CONST SIZE =   ----    ----
+   FAR CONST SIZE   =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)
